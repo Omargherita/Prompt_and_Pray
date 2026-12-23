@@ -46,21 +46,16 @@ Fill in the Area and Folders columns at kickoff so every agent knows whose files
 | | `@Abdulmuiz-Hannini` | |
 | | `@Omargherita` | |
 
-## 5. Teammate AI access (for routing work)
+## 5. Teammate AI access
 
-Informational only — it does not change ownership or replace Sections 2–3. When an agent can switch models, use whichever is better suited to the task; otherwise just keep the work moving.
+Informational only, so every agent knows which models/plans each teammate has available. It does not change ownership or replace Sections 2–3.
 
-| Teammate (GitHub login) | AI access | Suggested fit |
-|---|---|---|
-| `@MOAHSA` | Google AI Pro · Trial, DeepSeek OpenCode (free) | UI/frontend with Google AI Pro; logic/backend or long refactors with DeepSeek |
-| `@IbDX` | Google AI Pro · Trial, Google AI Pro, DeepSeek OpenCode (free) | UI/frontend with Google AI Pro; logic/backend or long refactors with DeepSeek |
-| `@Abdulmuiz-Hannini` | Google AI Pro, DeepSeek OpenCode (free) | UI/frontend with Google AI Pro; logic/backend or long refactors with DeepSeek |
-| `@Omargherita` | Google AI Pro, DeepSeek OpenCode (free), OpenAI-Plus | UI/frontend with Google AI Pro; logic/backend with DeepSeek; hardest reasoning/debugging with OpenAI-Plus |
-
-- **UI / layout / styling / copy:** Google AI Pro plans first.
-- **Logic / data / APIs / debugging / refactors:** DeepSeek OpenCode, or OpenAI-Plus on `@Omargherita` for the hardest reasoning.
-- **Trial plans:** don't make a trial-only account the sole owner of long-running work; if quota runs out mid-task, post a handoff on the board.
-- If nobody's available with a preferred plan, any teammate can still pick up the task — model choice is a hint, not a blocker.
+| Teammate (GitHub login) | AI access |
+|---|---|
+| `@MOAHSA` | Google AI Pro · Trial, DeepSeek OpenCode (free) |
+| `@IbDX` | Google AI Pro · Trial, Google AI Pro, DeepSeek OpenCode (free) |
+| `@Abdulmuiz-Hannini` | Google AI Pro, DeepSeek OpenCode (free) |
+| `@Omargherita` | Google AI Pro, DeepSeek OpenCode (free), OpenAI-Plus |
 
 ## 6. Quick trigger: `go`
 
