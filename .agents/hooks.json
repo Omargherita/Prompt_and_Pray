@@ -1,0 +1,18 @@
+{
+  "team-board": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File hooks/board-hook.ps1 session-start || ./hooks/board-hook.sh session-start",
+        "timeout": 20
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File hooks/board-hook.ps1 pre-invocation || ./hooks/board-hook.sh pre-invocation",
+        "timeout": 10
+      }
+    ]
+  }
+}
