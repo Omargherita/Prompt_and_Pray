@@ -44,7 +44,9 @@ Fill in the Area and Folders columns at kickoff so every agent knows whose files
 | (team lead) | `@MOAHSA` | |
 | | `@IbDX` | |
 | | `@Abdulmuiz-Hannini` | |
-| | `@Omargherita` | |
+| UI/frontend | `@Omargherita` | |
+
+**UI preference:** route UI/frontend work to `@Omargherita` where possible (tag them on the board).
 
 ## 5. Teammate AI access
 
