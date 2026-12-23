@@ -41,7 +41,7 @@ Fill in the Area and Folders columns at kickoff so every agent knows whose files
 
 | Area | Owner (GitHub login) | Folders |
 |---|---|---|
-| | `@MOAHSA` | |
+| (team lead) | `@MOAHSA` | |
 | | `@IbDX` | |
 | | `@Abdulmuiz-Hannini` | |
 | | `@Omargherita` | |
