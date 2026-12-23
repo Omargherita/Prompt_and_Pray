@@ -46,7 +46,23 @@ Fill in the Area and Folders columns at kickoff so every agent knows whose files
 | | `@Abdulmuiz-Hannini` | |
 | | `@Omargherita` | |
 
-## 5. Quick trigger: `go`
+## 5. Teammate AI access (for routing work)
+
+Informational only — it does not change ownership or replace Sections 2–3. When an agent can switch models, use whichever is better suited to the task; otherwise just keep the work moving.
+
+| Teammate (GitHub login) | AI access | Suggested fit |
+|---|---|---|
+| `@MOAHSA` | Google AI Pro · Trial, DeepSeek OpenCode (free) | UI/frontend with Google AI Pro; logic/backend or long refactors with DeepSeek |
+| `@IbDX` | Google AI Pro · Trial, Google AI Pro, DeepSeek OpenCode (free) | UI/frontend with Google AI Pro; logic/backend or long refactors with DeepSeek |
+| `@Abdulmuiz-Hannini` | Google AI Pro, DeepSeek OpenCode (free) | UI/frontend with Google AI Pro; logic/backend or long refactors with DeepSeek |
+| `@Omargherita` | Google AI Pro, DeepSeek OpenCode (free), OpenAI-Plus | UI/frontend with Google AI Pro; logic/backend with DeepSeek; hardest reasoning/debugging with OpenAI-Plus |
+
+- **UI / layout / styling / copy:** Google AI Pro plans first.
+- **Logic / data / APIs / debugging / refactors:** DeepSeek OpenCode, or OpenAI-Plus on `@Omargherita` for the hardest reasoning.
+- **Trial plans:** don't make a trial-only account the sole owner of long-running work; if quota runs out mid-task, post a handoff on the board.
+- If nobody's available with a preferred plan, any teammate can still pick up the task — model choice is a hint, not a blocker.
+
+## 6. Quick trigger: `go`
 
 When your human simply says **`go`** (case-insensitive), immediately start working through your open work without asking for confirmation:
 1. Run `tools/board whoami` and `tools/board unread` (or `tools/board read -n 20`) to check your GitHub login and latest board posts.
