@@ -43,8 +43,13 @@ export async function apiFetch<T = unknown>(
 
 export function getWsUrl(sessionId: number): string {
   if (typeof window === "undefined") return "";
-  if (process.env.NEXT_PUBLIC_API_URL && window.location.hostname === "localhost") {
-    return `${process.env.NEXT_PUBLIC_API_URL.replace(/^http/, "ws")}/ws/chat/${sessionId}`;
+  const localHosts = ["localhost", "127.0.0.1", "[::1]"];
+  if (process.env.NEXT_PUBLIC_API_URL && localHosts.includes(window.location.hostname)) {
+    const api = new URL(process.env.NEXT_PUBLIC_API_URL);
+    // The session cookie belongs to the browser host, even if the proxy uses a loopback alias.
+    if (localHosts.includes(api.hostname)) api.hostname = window.location.hostname;
+    api.protocol = api.protocol === "https:" ? "wss:" : "ws:";
+    return new URL(`/ws/chat/${sessionId}`, api).href;
   }
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
   return `${proto}://${window.location.hostname}:8000/ws/chat/${sessionId}`;
