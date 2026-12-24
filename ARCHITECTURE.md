@@ -102,8 +102,9 @@ integrity hashes. No live key was identified. Repeat the scan before release.
 
 Production startup skips all demo users and plans. The optional Jude image benchmark
 uses a hand-entered fixture in seed.py. This does not exercise OCR. Student uploads
-use the parser. The demo roster uses fixed descriptions and public credentials.
-The UI defaults to hiding it and the backend separately enforces access.
+use the parser. The quick-login demo roster UI has been removed entirely from the frontend;
+login/register forms are the sole entry point, and the backend separately
+enforces account-mode checks.
 The course dataset and guide still require local source files. The HU coverage
 limits in backend/tests/HU_AUDIT.md remain relevant. Do not infer production
 approval from test results. Enforce network restrictions at the ingress for both
