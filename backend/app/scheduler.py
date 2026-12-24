@@ -106,6 +106,7 @@ def generate_schedules(
     intent: dict[str, Any],
     articles_by_num: dict[int, dict[str, Any]],
     max_results: int = 3,
+    semester_type: str | None = None,
 ) -> dict[str, Any]:
     """Deterministic, reproducible scheduler returning up to 3 conflict-free schedules."""
     course_map = {c["code"]: c for c in courses}
@@ -116,12 +117,13 @@ def generate_schedules(
     gpa = float(standing["gpa"])
     advisor_approved = bool(conditions.get("advisor_approved_overload", False))
 
-    # Clamp requested credits strictly by R4 (Policy Sign-Off #3: summer max 9 / min 0; regular min 9)
+    # Clamp requested credits strictly by R4 (First/Second: 9-18; Summer: 0-9)
     inferred_term = next(
         (s.get("term") for e in eligibility for s in (e.get("sections") or []) if s.get("term")),
         None,
     )
-    summer = is_summer_term(inferred_term)
+    sem_norm = (semester_type or "").strip().lower()
+    summer = (sem_norm == "summer") if sem_norm in {"first", "second", "summer"} else is_summer_term(inferred_term)
     requested_credits = conditions.get("target_credits")
     if summer:
         rule_max_credits = 9
@@ -341,6 +343,7 @@ def generate_schedules(
             advisor_approved_overload=advisor_approved,
             allow_under_12_graduating=(total_cr < rule_min_credits),
             term=inferred_term,
+            semester_type=semester_type,
         )
         # Flag conditional courses inside this schedule
         cond_notes = []

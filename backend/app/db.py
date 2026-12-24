@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS datasets (
     label_en TEXT NOT NULL,
     label_ar TEXT NOT NULL,
     term TEXT NOT NULL DEFAULT '2026-2',
+    semester_type TEXT NOT NULL DEFAULT 'second' CHECK(semester_type IN ('first', 'second', 'summer')),
     is_default INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     has_seats INTEGER NOT NULL DEFAULT 0,
@@ -295,6 +296,23 @@ def init_db() -> None:
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users(lower(username))")
+        ds_cols = {r["name"] for r in conn.execute("PRAGMA table_info(datasets)").fetchall()}
+        if "semester_type" not in ds_cols:
+            conn.execute("ALTER TABLE datasets ADD COLUMN semester_type TEXT NOT NULL DEFAULT 'second'")
+        conn.execute(
+            """
+            UPDATE datasets
+            SET semester_type = CASE
+                WHEN lower(term) LIKE '%-s' OR lower(term) LIKE '%/s' OR term LIKE '%-3' OR term LIKE '%صيفي%' THEN 'summer'
+                WHEN term LIKE '%-1' OR term LIKE '%الأول%' OR term LIKE '%الاول%' THEN 'first'
+                ELSE 'second'
+            END
+            WHERE semester_type IS NULL OR trim(semester_type) = ''
+            """
+        )
+
+
+ALLOWED_SEMESTER_TYPES = {"first", "second", "summer"}
 
 
 ALLOWED_AI_MODES = {"local_binary", "cli_agent", "gemini", "claude", "codex"}
