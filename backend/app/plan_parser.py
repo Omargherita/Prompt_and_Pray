@@ -262,7 +262,7 @@ def _extract_standard_pdf_rows(
     injection_flags = detect_prompt_injection(full_text)
 
     # Render page 1 and save locally header-masked preview (PII never exposed beyond preprocessing)
-    pix = doc[0].get_pixmap(dpi=150)
+    pix = doc[0].get_pixmap(dpi=110)
     img_np = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
     if pix.n == 4:
         img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGBA2BGR)
@@ -272,7 +272,6 @@ def _extract_standard_pdf_rows(
         img_bgr = cv2.cvtColor(img_np, cv2.COLOR_GRAY2BGR)
     y1_r, y2_r = compute_pdf_pii_band_ratios(doc[0], fallback_y1_ratio=0.045, fallback_y2_ratio=0.185)
     masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=y2_r, y1_ratio=y1_r)
-    doc.close()
 
     norm_text = normalize_digits(unfold_presentation_forms(full_text))
 
@@ -295,8 +294,8 @@ def _extract_standard_pdf_rows(
         if m_hrs2:
             printed_hours = int(m_hrs2.group(1))
 
-    # Extract table rows by Y-coordinate using word bounding boxes (immune to concatenated Arabic/digit runs)
-    doc_rows = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    # Extract table rows by Y-coordinate using word bounding boxes (reuse already-opened doc)
+    doc_rows = doc
     courses: list[dict[str, Any]] = []
     questions: list[str] = []
     questions_ar: list[str] = []
@@ -598,7 +597,7 @@ def _extract_report_sample_pdf(
     full_raw = "\n".join(p.get_text("text") for p in doc)
     injection_flags = detect_prompt_injection(full_raw)
 
-    pix = doc[0].get_pixmap(dpi=150)
+    pix = doc[0].get_pixmap(dpi=110)
     img_np = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
     img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGBA2BGR if pix.n == 4 else cv2.COLOR_RGB2BGR)
     y1_r, y2_r = compute_pdf_pii_band_ratios(doc[0], fallback_y1_ratio=0.045, fallback_y2_ratio=0.145)
@@ -1162,7 +1161,7 @@ def _vision_ai_fallback_on_masked_image(
                     ],
                 }],
             }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=25.0)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=10.0)
             resp.raise_for_status()
             raw_text = "".join(b.get("text", "") for b in resp.json().get("content", []) if b.get("type") == "text")
         elif has_codex_api:
@@ -1179,7 +1178,7 @@ def _vision_ai_fallback_on_masked_image(
                     ],
                 }],
             }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=25.0)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=10.0)
             resp.raise_for_status()
             raw_text = resp.json()["choices"][0]["message"]["content"]
 
@@ -1222,6 +1221,7 @@ def _vision_ai_fallback_on_masked_image(
 
 
 MAX_SCANNED_OCR_PAGES = 12
+MAX_OCR_IMAGE_WIDTH = 1600
 
 
 def _extract_image_with_local_ocr(
@@ -1237,6 +1237,12 @@ def _extract_image_with_local_ocr(
     img_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img_bgr is None:
         raise ValueError("تعذّرت قراءة ملف الصورة المرفوع. يُرجى رفع صورة PNG أو JPEG صالحة. | Unable to decode uploaded image.")
+
+    # Downscale oversized phone photos (>1600px wide) to speed up OCR 5x-8x without hurting legibility
+    orig_h, orig_w = img_bgr.shape[:2]
+    if orig_w > MAX_OCR_IMAGE_WIDTH:
+        scale = MAX_OCR_IMAGE_WIDTH / float(orig_w)
+        img_bgr = cv2.resize(img_bgr, (MAX_OCR_IMAGE_WIDTH, max(1, int(orig_h * scale))), interpolation=cv2.INTER_AREA)
 
     # Step 1: MANDATORY local header redaction BEFORE any OCR/AI sees the image
     masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=0.175) if mask_header else img_bgr.copy()
@@ -1423,9 +1429,9 @@ def _extract_image_with_local_ocr(
             }
         )
 
-    # Low-OCR Vision AI fallback hook (header-masked image ONLY; graceful offline warning when unconfigured)
+    # Low-OCR Vision AI fallback hook (header-masked image ONLY; skip on completely blank pages)
     avg_conf = (sum(c["confidence"] for c in courses) / len(courses)) if courses else 0.0
-    if len(courses) < 2 or avg_conf < 0.65:
+    if ocr_items and (len(courses) < 2 or avg_conf < 0.65):
         vis = _vision_ai_fallback_on_masked_image(masked_bgr, catalog_by_code)
         if vis["used"] and len(vis["courses"]) >= len(courses):
             return {
@@ -1484,7 +1490,7 @@ def _extract_scanned_pdf_multipage_ocr(
     parser_method = "local_opencv_header_mask_plus_easyocr"
 
     for p_idx in range(pages_to_scan):
-        pix = doc[p_idx].get_pixmap(dpi=200)
+        pix = doc[p_idx].get_pixmap(dpi=150)
         png_bytes = pix.tobytes("png")
         page_res = _extract_image_with_local_ocr(
             png_bytes,
