@@ -338,7 +338,7 @@ def test_auto_detect_dataset_hu_origin_and_special_statuses(client: TestClient):
         assert body["plan"]["dataset_id"] == body["auto_detected_dataset"]["id"]
 
     # 3) Foreign university PDF is rejected with clear bilingual AR/EN error
-    import fitz
+    import pymupdf as fitz
 
     doc = fitz.open()
     page = doc.new_page()
