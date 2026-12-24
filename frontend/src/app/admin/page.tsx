@@ -196,6 +196,13 @@ export default function AdminPage() {
               </form>
             </details>
           </article>
+          <div>
+            <em>
+              {ar
+                ? "دليل التسجيل في الجامعة الهاشمية مُضمّن على الخادم"
+                : "The HU Registration Guide is bundled on the server"}
+            </em>
+          </div>
           {ds && (
             <article className="stack">
               <h2>{ar ? "رفع ملفات الجامعة" : "University files"}</h2>
@@ -205,7 +212,7 @@ export default function AdminPage() {
                   : "File type and contents are checked before records are replaced."}
               </p>
               {uploadMsg && <p role="status">{uploadMsg.text}</p>}
-              {(["catalog", "timetable", "guide"] as const).map((slot, i) => (
+              {(["catalog", "timetable"] as const).map((slot) => (
                 <form
                   key={ds.id + slot}
                   className="actions"
@@ -234,18 +241,18 @@ export default function AdminPage() {
                   }}
                 >
                   <label>
-                    {
-                      (ar
-                        ? ["دليل المواد", "جدول الشعب", "دليل الطالب"]
-                        : ["Catalog", "Timetable", "Guide"])[i]
-                    }{" "}
-                    · {[ds.course_count, ds.section_count, ds.article_count][i]}
+                    {slot === "catalog"
+                      ? ar
+                        ? "دليل المواد"
+                        : "Catalog"
+                      : ar
+                        ? "جدول الشعب"
+                        : "Timetable"}{" "}
+                    · {slot === "catalog" ? ds.course_count : ds.section_count}
                     <small>
-                      <bdi>
-                        {ds[(slot + "_filename") as "catalog_filename"]}
-                      </bdi>
+                      <Bidi>{ds[`${slot}_filename`] || `${slot}.csv`}</Bidi>
                     </small>
-                    <input required type="file" name="file" />
+                    <input required type="file" name="file" accept=".csv" />
                   </label>
                   <button disabled={busy}>{ar ? "رفع" : "Upload"}</button>
                 </form>
