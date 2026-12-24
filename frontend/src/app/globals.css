@@ -561,6 +561,8 @@ details > p:nth-child(even) {
 [role="alert"],
 .ocr-question {
   border-inline-start: 4px solid var(--accent-text);
+  white-space: pre-line;
+  text-align: start;
 }
 [role="status"]:not(small) {
   background: var(--tray-soft);
@@ -1084,6 +1086,55 @@ input[dir="ltr"] {
 .schedule-composer textarea {
   min-height: 60px;
   flex: 1 1 240px;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(10, 10, 10, 0.42);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  animation: modal-fade 0.16s ease-out;
+}
+.modal-card {
+  width: min(440px, 100%);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--r-lg);
+  padding: 28px;
+  box-shadow: var(--shadow-float);
+  animation: modal-pop 0.18s ease-out;
+}
+.modal-card p {
+  color: var(--ink-2);
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+button.danger {
+  background: var(--accent-text);
+  color: white;
+  box-shadow: var(--shadow-accent);
+}
+button.danger:hover:enabled {
+  background: var(--ink);
+}
+@keyframes modal-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes modal-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
 }
 .preview-editor .preview-controls {
   justify-content: space-between;
