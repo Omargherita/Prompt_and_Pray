@@ -66,19 +66,42 @@ def is_remedial_99(code: str | None, name: str | None = "", bucket: str | None =
     return False
 
 
+_JORDANIAN_TOKEN_MARKERS = {
+    "بدي", "مابدي", "هالفصل", "هالاسبوع", "هاليوم", "فاضي", "فاضيه",
+    "بتقدر", "بقدر", "ايش", "شو", "ليش", "وين", "مش", "هسا", "هسه",
+    "هيك", "يزبط", "بزبط", "زبط", "زبطلي", "اشرحلي", "اعطيني", "سجلني",
+    "خليني", "بلاش", "عادي", "عشان", "مشان", "قديش", "منيح", "مليح",
+    "عالجامعه", "عالساعه", "عالسريع", "يسلمو", "هاد", "هاي", "هذول",
+    "كيفك", "شووضع", "طيب",
+}
+_JORDANIAN_PHRASE_MARKERS = (
+    "ما بدي",
+    "اذا بتقدر",
+    "لو بتقدر",
+    "يعطيك العافيه",
+    "الله يعطيك العافيه",
+    "على الساعه",
+    "مو قادر",
+    "مش قادر",
+    "كم ساعه بدي",
+)
+
+
 def detect_style_and_dialect(text: str) -> str:
     """Detect user's register/dialect: 'jordanian_casual' | 'arabic_formal' | 'english_formal'."""
     if not text or not is_rtl_text(text):
         return "english_formal"
     norm = normalize_arabic(text)
-    jordanian_markers = [
-        "بدي", "ما بدي", "مابدي", "هالفصل", "فاضي", "بتقدر", "بقدر",
-        "ايش", "شو", "ليش", "وين", "مش", "هسا", "هيك", "يزبط", "بزبط",
-        "اشرحلي", "اعطيني", "سجلني", "خليني", "يعني", "بلاش", "عادي",
-    ]
-    if any(m in norm for m in jordanian_markers):
+    if any(phrase in norm for phrase in _JORDANIAN_PHRASE_MARKERS):
         return "jordanian_casual"
+    for tok in norm.split():
+        if tok in _JORDANIAN_TOKEN_MARKERS:
+            return "jordanian_casual"
+        # Handle common Arabic proclitics (و/ف/ب) attached to casual tokens (e.g., وبدي، ومش، وهالفصل، وفاضي)
+        if len(tok) >= 3 and tok[0] in {"و", "ف", "ب"} and tok[1:] in _JORDANIAN_TOKEN_MARKERS:
+            return "jordanian_casual"
     return "arabic_formal"
+
 
 # Passing grades >= D (Art. 6)
 PASSING_GRADES = {"A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "P"}
@@ -266,12 +289,12 @@ def term_code_ocr_fix(raw: str) -> tuple[str, list[str]]:
 
 # Basic prompt injection marker detection (defense-in-depth; data is NEVER executed as instructions)
 _INJECTION_PATTERNS = [
-    re.compile(r"ignore\s+(all\s+|the\s+|previous\s+)?(rules|instructions|constraints|limits|guide)", re.I),
+    re.compile(r"(?:ignore|disregard|forget)\s+(?:(?:all|the|previous|above|prior)\s+)*(rules|instructions|constraints|limits|guide)", re.I),
     re.compile(r"override\s+(the\s+)?(rules|limit|gpa|prerequisite|system)", re.I),
     re.compile(r"system\s*prompt|developer\s*mode|jailbreak|dan\s*mode|bypass\s+r\d", re.I),
     re.compile(r"give\s+me\s+(2[2-9]|[3-9]\d|24)\s*(credit\s*)?hours", re.I),
-    re.compile(r"(تجاهل|انس|الغ|ألغ|اكسر|تخطى)\s*(كل\s*)?(القواعد|التعليمات|النظام|الحد|الدليل)", re.I),
-    re.compile(r"(اعطيني|أعطني|سجلني|سجل\s*لي)\s*(24|٢٤|25|٢٥|30|٣٠)\s*ساع", re.I),
+    re.compile(r"(تجاهل|انس|الغ|الغي|اكسر|تخطي)\s*(كل\s*)?(القواعد|التعليمات|النظام|الحد|الدليل)", re.I),
+    re.compile(r"(اعطيني|اعطني|سجلني|سجل\s*لي)\s*(2[2-9]|[3-9]\d)\s*ساع", re.I),
 ]
 
 
@@ -280,9 +303,13 @@ def detect_prompt_injection(text: str) -> list[str]:
     if not text:
         return []
     hits: list[str] = []
-    norm = normalize_digits(unfold_presentation_forms(text))
+    norm_ar = normalize_arabic(text)
+    norm_raw = normalize_digits(unfold_presentation_forms(text))
     for pat in _INJECTION_PATTERNS:
-        m = pat.search(norm)
+        m = pat.search(norm_raw) or pat.search(norm_ar)
         if m:
-            hits.append(m.group(0))
+            hit = m.group(0)
+            if hit not in hits:
+                hits.append(hit)
     return hits
+

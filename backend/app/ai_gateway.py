@@ -18,6 +18,118 @@ _DAY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Sat", re.compile(r"\b(sat|saturday)\b|السبت|سبت", re.I)),
 ]
 
+_DAY_LABELS_AR: dict[str, str] = {
+    "Sun": "الأحد",
+    "Mon": "الإثنين",
+    "Tue": "الثلاثاء",
+    "Wed": "الأربعاء",
+    "Thu": "الخميس",
+    "Sat": "السبت",
+    "Fri": "الجمعة",
+}
+
+_ARABIC_CHAR_CLASSES: dict[str, str] = {
+    "ا": "[اأإآٱ]",
+    "أ": "[اأإآٱ]",
+    "إ": "[اأإآٱ]",
+    "آ": "[اأإآٱ]",
+    "ٱ": "[اأإآٱ]",
+    "ة": "[ةه]",
+    "ه": "[ةه]",
+    "ي": "[يىئ]",
+    "ى": "[يىئ]",
+    "ئ": "[يىئ]",
+    "و": "[وؤ]",
+    "ؤ": "[وؤ]",
+}
+
+_DIGIT_CHAR_CLASSES: dict[str, str] = {
+    "0": "[0٠۰]",
+    "1": "[1١۱]",
+    "2": "[2٢۲]",
+    "3": "[3٣۳]",
+    "4": "[4٤۴]",
+    "5": "[5٥۵]",
+    "6": "[6٦۶]",
+    "7": "[7٧۷]",
+    "8": "[8٨۸]",
+    "9": "[9٩۹]",
+}
+
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_HYPHEN_ID_RE = re.compile(r"(?<![\d٠-٩۰-۹])(?:20|٢٠|۲۰)[\d٠-٩۰-۹]{2}-[\d٠-٩۰-۹]{3,5}(?![\d٠-٩۰-۹])")
+_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?(?:962|٩٦٢)|00(?:962|٩٦٢)|[0٠۰])[7٧۷][\d٠-٩۰-۹][-\s]?[\d٠-٩۰-۹]{3}[-\s]?[\d٠-٩۰-۹]{4}(?!\d)"
+)
+_CUED_ID_RE = re.compile(
+    r"((?:رقم(?:ي|\s*الجامعي|\s*جامعي|\s*الطالب)|university\s*id|student\s*id|id\s*#?)\s*[:：\-]?\s*)([\d٠-٩۰-۹]{6,10})",
+    re.I,
+)
+
+
+def _build_variant_pii_regex(val: str) -> re.Pattern[str]:
+    """Build a regex matching Arabic spelling variants (ة/ه, أ/إ/آ/ا, ى/ي) and ASCII/Arabic-Indic digits."""
+    parts: list[str] = []
+    for ch in normalize_digits(val):
+        if ch in _ARABIC_CHAR_CLASSES:
+            parts.append(_ARABIC_CHAR_CLASSES[ch] + "[\u064B-\u065F\u0640]*")
+        elif ch in _DIGIT_CHAR_CLASSES:
+            parts.append(_DIGIT_CHAR_CLASSES[ch])
+        elif ch.isspace():
+            parts.append(r"\s+")
+        else:
+            parts.append(re.escape(ch))
+    return re.compile("".join(parts), re.I)
+
+
+def _scrub_text_pii(
+    text: str,
+    compiled_pii: list[tuple[str, str, re.Pattern[str]]],
+    stripped_fields: list[str],
+) -> str:
+    sanitized = text or ""
+    if not sanitized:
+        return sanitized
+
+    for field, marker, pat in compiled_pii:
+        if pat.search(sanitized):
+            sanitized = pat.sub(marker, sanitized)
+            if field not in stripped_fields:
+                stripped_fields.append(field)
+
+    if _EMAIL_RE.search(sanitized):
+        sanitized = _EMAIL_RE.sub("[EMAIL]", sanitized)
+        if "email_pattern" not in stripped_fields:
+            stripped_fields.append("email_pattern")
+    if _HYPHEN_ID_RE.search(sanitized):
+        sanitized = _HYPHEN_ID_RE.sub("[STUDENT_ID_PATTERN]", sanitized)
+        if "university_id_pattern" not in stripped_fields:
+            stripped_fields.append("university_id_pattern")
+    if _PHONE_RE.search(sanitized):
+        sanitized = _PHONE_RE.sub("[PHONE]", sanitized)
+        if "phone_pattern" not in stripped_fields:
+            stripped_fields.append("phone_pattern")
+    if _CUED_ID_RE.search(sanitized):
+        sanitized = _CUED_ID_RE.sub(r"\1[STUDENT_ID_PATTERN]", sanitized)
+        if "university_id_pattern" not in stripped_fields:
+            stripped_fields.append("university_id_pattern")
+
+    return sanitized
+
+
+def _scrub_extra_payload(
+    obj: Any,
+    compiled_pii: list[tuple[str, str, re.Pattern[str]]],
+    stripped_fields: list[str],
+) -> Any:
+    if isinstance(obj, str):
+        return _scrub_text_pii(obj, compiled_pii, stripped_fields)
+    if isinstance(obj, dict):
+        return {k: _scrub_extra_payload(v, compiled_pii, stripped_fields) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_scrub_extra_payload(item, compiled_pii, stripped_fields) for item in obj]
+    return obj
+
 
 def strip_pii_and_log(
     conn: sqlite3.Connection,
@@ -29,12 +141,14 @@ def strip_pii_and_log(
 ) -> tuple[str, dict[str, Any], int]:
     """MANDATORY server-side PII stripping middleware before ANY AI call.
 
-    Strips: student full_name, university_id, email, phone-like patterns, and ID tokens.
-    Logs the redacted outbound payload shape to outbound_ai_logs for inspection.
+    Strips: student full_name (and name parts across Arabic spelling variants),
+    university_id (Western and Arabic-Indic digits), email, phone numbers, and ID tokens
+    across both raw_text and extra_payload.
+    Logs the redacted outbound payload shape to outbound_ai_logs with leak verification.
     """
-    sanitized = raw_text or ""
     stripped_fields: list[str] = []
     pii_values: list[tuple[str, str]] = []
+    compiled_pii: list[tuple[str, str, re.Pattern[str]]] = []
 
     if student:
         for field, marker in [
@@ -45,40 +159,40 @@ def strip_pii_and_log(
             val = str(student.get(field) or "").strip()
             if val:
                 pii_values.append((field, val))
-                if val in sanitized or val.lower() in sanitized.lower():
-                    sanitized = re.sub(re.escape(val), marker, sanitized, flags=re.I)
-                    stripped_fields.append(field)
-                # Also strip individual name parts (>= 3 chars)
+                compiled_pii.append((field, marker, _build_variant_pii_regex(val)))
                 if field == "full_name":
                     for part in val.split():
-                        if len(part) >= 3 and re.search(re.escape(part), sanitized, re.I):
-                            sanitized = re.sub(re.escape(part), "[NAME_PART]", sanitized, flags=re.I)
-                            if "full_name" not in stripped_fields:
-                                stripped_fields.append("full_name")
+                        if len(part) >= 3:
+                            pii_values.append(("full_name", part))
+                            compiled_pii.append(("full_name", "[NAME_PART]", _build_variant_pii_regex(part)))
 
-    # Generic regex scrubbing for emails, Northfield IDs (2024-0457 / 8800215), and phone numbers
-    if re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", sanitized):
-        sanitized = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[EMAIL]", sanitized)
-        stripped_fields.append("email_pattern")
-    if re.search(r"\b20\d{2}-\d{3,5}\b", sanitized):
-        sanitized = re.sub(r"\b20\d{2}-\d{3,5}\b", "[STUDENT_ID_PATTERN]", sanitized)
-        stripped_fields.append("university_id_pattern")
-    if re.search(r"\b07\d{8}\b", sanitized):
-        sanitized = re.sub(r"\b07\d{8}\b", "[PHONE]", sanitized)
-        stripped_fields.append("phone_pattern")
+    sanitized = _scrub_text_pii(raw_text or "", compiled_pii, stripped_fields)
+    safe_extra = _scrub_extra_payload(extra_payload or {}, compiled_pii, stripped_fields)
 
     payload = {
         "purpose": purpose,
         "provider": settings.AI_MODE,
         "text": sanitized,
-        "context": extra_payload or {},
+        "context": safe_extra,
     }
     preview = json.dumps(payload, ensure_ascii=False)[:1500]
 
-    # Verify ZERO leak of known student PII inside outbound payload preview
+    # Verify ZERO leak of known student PII inside outbound payload preview (raw + normalized variants)
+    preview_lower = preview.lower()
+    preview_ar_norm = normalize_arabic(preview)
+    preview_digits = normalize_digits(preview).lower()
     leak_passed = 1
     for _, val in pii_values:
-        if len(val) >= 3 and val.lower() in preview.lower():
+        if len(val) < 3:
+            continue
+        val_lower = val.lower()
+        val_ar_norm = normalize_arabic(val)
+        val_digits = normalize_digits(val).lower()
+        if (
+            val_lower in preview_lower
+            or (val_ar_norm and len(val_ar_norm) >= 3 and val_ar_norm in preview_ar_norm)
+            or (val_digits and len(val_digits) >= 3 and val_digits in preview_digits)
+        ):
             leak_passed = 0
             break
 
@@ -126,6 +240,7 @@ def parse_student_request_local(
     norm = normalize_arabic(sanitized_text)
     digits_text = normalize_digits(sanitized_text)
     injection_flags = detect_prompt_injection(digits_text)
+    detected_style = detect_style_and_dialect(sanitized_text)
 
     conditions: dict[str, Any] = {
         "target_credits": None,
@@ -156,31 +271,69 @@ def parse_student_request_local(
                 "text_ar": f"{hrs} ساعة معتمدة",
             })
 
+    # Preserve colons for HH:MM time extraction (normalize_arabic strips ':')
+    time_norm = (
+        digits_text.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ة", "ه")
+        .replace("ى", "ي")
+        .lower()
+    )
+
     # 2) "No 8 o'clock lectures" / "ما بدي محاضرات الساعة 8" / "no classes before 9:30"
-    m_no8 = re.search(
-        r"(?:ما\s*بدي|بدون|مش|لا\s*اريد|no|avoid|don'?t\s*want|without)[^,.،؛]{0,30}?(?:الساعه|ساعه|before|at|قبل)?\s*(\d{1,2})(?::(\d{2}))?\s*(?:ص|am|o'?clock)?",
-        norm,
+    m_no_early = re.search(
+        r"(?:ما\s*بدي|بدون|مش|لا\s*اريد|دون|no|avoid|don'?t\s*want|without)"
+        r"[^,.،؛]{0,30}?"
+        r"(?:الساعه|عالساعه|ساعه|محاضرات|محاضره|before|at|قبل)"
+        r"[^,.،؛]{0,12}?"
+        r"(\d{1,2})(?::(\d{2}))?\s*(?:صباحا|ص|am|o'?clock)?(?!\s*(?:ساعات|ساعه\s*معتمد|credit|hr))",
+        time_norm,
         re.I,
     )
-    if m_no8:
-        hh = int(m_no8.group(1))
-        mm = int(m_no8.group(2) or 0)
+    if m_no_early and not re.search(r"(?:بعد|after)\s*(?:الساعه\s*)?" + re.escape(m_no_early.group(1)), m_no_early.group(0), re.I):
+        hh = int(m_no_early.group(1))
+        mm = int(m_no_early.group(2) or 0)
         if 6 <= hh <= 12:
-            # e.g., "no 8 o'clock" -> nothing starting before 09:00; "before 9:30" -> 09:30
-            if "قبل" in norm or "before" in norm:
+            if "قبل" in m_no_early.group(0) or "before" in m_no_early.group(0).lower():
                 cutoff = hh * 60 + mm
-                label_t = f"{hh:02d}:{mm:02d}"
+                label_en = f"{hh:02d}:{mm:02d}"
+                label_ar = f"{hh:02d}:{mm:02d}"
             elif hh == 8 and mm == 0:
                 cutoff = 9 * 60
-                label_t = "09:00 (no 8:00 lectures)"
+                label_en = "09:00 (no 8:00 lectures)"
+                label_ar = "09:00 (بدون محاضرات 8:00)"
             else:
                 cutoff = (hh + 1) * 60 if mm == 0 else hh * 60 + mm
-                label_t = f"{cutoff // 60:02d}:{cutoff % 60:02d}"
+                label_en = f"{cutoff // 60:02d}:{cutoff % 60:02d}"
+                label_ar = label_en
             conditions["no_start_before_min"] = cutoff
             understood_items.append({
                 "kind": "condition",
-                "text_en": f"No lectures starting before {label_t}",
-                "text_ar": f"بدون محاضرات قبل الساعة {label_t}",
+                "text_en": f"No lectures starting before {label_en}",
+                "text_ar": f"بدون محاضرات قبل الساعة {label_ar}",
+            })
+
+    # 2b) "No classes after 2 pm" / "ما بدي محاضرات بعد الساعة 2" / "finish before 15:00"
+    m_no_late = re.search(
+        r"(?:ما\s*بدي|بدون|مش|لا\s*اريد|دون|no|avoid|don'?t\s*want|without|finish\s*by)[^,.،؛]{0,30}?"
+        r"(?:بعد|after|by)\s*(?:الساعه\s*)?(\d{1,2})(?::(\d{2}))?\s*(?:مساء|م|pm|الظهر|العصر)?",
+        time_norm,
+        re.I,
+    )
+    if m_no_late:
+        hh = int(m_no_late.group(1))
+        mm = int(m_no_late.group(2) or 0)
+        if 1 <= hh <= 6:
+            hh += 12
+        if 12 <= hh <= 21:
+            cutoff_end = hh * 60 + mm
+            label_end = f"{hh:02d}:{mm:02d}"
+            conditions["no_end_after_min"] = cutoff_end
+            understood_items.append({
+                "kind": "condition",
+                "text_en": f"No lectures ending after {label_end}",
+                "text_ar": f"بدون محاضرات بعد الساعة {label_end}",
             })
 
     # 3) Free days — distinguish PREFERENCE ("إذا بتقدر / if you can / prefer") vs CONDITION ("ما بدي / no")
@@ -189,23 +342,28 @@ def parse_student_request_local(
         cl_norm = normalize_arabic(clause)
         is_soft = any(
             k in cl_norm
-            for k in ["اذا بتقدر", "اذا ممكن", "ان امكن", "يفضل", "بفضل", "if you can", "if possible", "prefer", "ideally", "try to"]
+            for k in ["اذا بتقدر", "اذا ممكن", "ان امكن", "يفضل", "بفضل", "لو بتقدر", "if you can", "if possible", "prefer", "ideally", "try to"]
         )
         is_free_or_no = any(
             k in cl_norm
-            for k in ["فاضي", "فراغ", "عطله", "اجازه", "بدون", "ما بدي", "لا اريد", "مش", "free", "off", "no ", "avoid", "without"]
+            for k in ["فاضي", "فراغ", "عطله", "اجازه", "بدون", "ما بدي", "مابدي", "لا اريد", "مش", "free", "off", "no ", "avoid", "without"]
         )
         if not (is_soft or is_free_or_no):
             continue
         for day_code, pat in _DAY_PATTERNS:
             if pat.search(cl_norm) or pat.search(clause):
+                day_ar = _DAY_LABELS_AR.get(day_code, day_code)
                 if is_soft:
                     if day_code not in preferences["free_days"]:
                         preferences["free_days"].append(day_code)
                         understood_items.append({
                             "kind": "preference",
                             "text_en": f"{day_code} free (if possible)",
-                            "text_ar": f"يوم {day_code} فاضي (تفضيل إذا أمكن)",
+                            "text_ar": (
+                                f"يوم {day_ar} فاضي (تفضيل إذا بزبط)"
+                                if detected_style == "jordanian_casual"
+                                else f"إبقاء يوم {day_ar} فارغاً (تفضيل إن أمكن)"
+                            ),
                         })
                 else:
                     if day_code not in conditions["exclude_days"]:
@@ -213,40 +371,71 @@ def parse_student_request_local(
                         understood_items.append({
                             "kind": "condition",
                             "text_en": f"No lectures on {day_code}",
-                            "text_ar": f"بدون محاضرات يوم {day_code}",
+                            "text_ar": f"بدون محاضرات يوم {day_ar}",
                         })
 
     # 4) Explicit course codes mentioned in prompt
     cat_codes = {c["code"] for c in catalog_courses}
     for code in re.findall(r"\b\d{8,11}\b", digits_text):
         if code in cat_codes:
-            if any(k in norm for k in ["بدون", "ما بدي", "exclude", "skip", "not take"]):
+            if any(k in norm for k in ["بدون", "ما بدي", "مابدي", "exclude", "skip", "not take"]):
                 if code not in conditions["exclude_courses"]:
                     conditions["exclude_courses"].append(code)
             else:
                 if code not in conditions["include_courses"]:
                     conditions["include_courses"].append(code)
 
+    if injection_flags:
+        if detected_style == "jordanian_casual":
+            inj_ar = "انتبه: في جملة بطلبك بتحاول تتجاوز القواعد، بس تجاهلناها كبيانات عادية — القواعد التسع R1–R9 بتتطبق دايماً بدون استثناء."
+        else:
+            inj_ar = "تنبيه أمني: تم رصد محاولة لتجاوز القواعد داخل الطلب ومعاملتها كبيانات غير موثوقة — تبقى القواعد التسع R1–R9 سارية دائماً."
+        inj_en = "Detected an instruction-override / prompt-injection attempt and treated it strictly as untrusted data. Rules R1–R9 remain unchanged."
+    else:
+        inj_ar = ""
+        inj_en = ""
+
     return {
         "ai_mode": settings.AI_MODE,
         "outbound_ai_log_id": ai_log_id,
         "sanitized_text": sanitized_text,
-        "detected_style": detect_style_and_dialect(sanitized_text),
+        "detected_style": detected_style,
         "conditions": conditions,
         "preferences": preferences,
         "understood_items": understood_items,
         "injection_flags": injection_flags,
-        "injection_notice_ar": (
-            "تم رصد محاولة لتغيير القواعد داخل الطلب وتجاهلها كبيانات غير موثوقة — القواعد التسع تُطبَّق دائماً."
-            if injection_flags
-            else ""
-        ),
-        "injection_notice_en": (
-            "Detected an instruction-override / prompt-injection attempt and treated it strictly as untrusted data. Rules R1–R9 remain unchanged."
-            if injection_flags
-            else ""
-        ),
+        "injection_notice_ar": inj_ar,
+        "injection_notice_en": inj_en,
     }
+
+
+def _localize_pref_note_ar(note: str, style: str) -> str:
+    """Translate standard English scheduler preference notes into Jordanian casual or formal MSA."""
+    m_day = re.match(r"Could not keep (\w+) free", note)
+    if m_day:
+        day_ar = _DAY_LABELS_AR.get(m_day.group(1), m_day.group(1))
+        if style == "jordanian_casual":
+            return f"ما زبط نخلّي يوم {day_ar} فاضي بدون ما نخسر ساعات مطلوبة أو يصير تعارض."
+        return f"تعذّر إبقاء يوم {day_ar} فارغاً دون إنقاص الساعات المطلوبة أو حدوث تعارض في المواعيد."
+    m_early = re.match(r"Early lecture included for (.+?)\.?$", note)
+    if m_early:
+        codes = m_early.group(1)
+        if style == "jordanian_casual":
+            return f"اضطرينا نضيف محاضرة بكير للمادة ({codes}) عشان يكمل الجدول."
+        return f"تضمّن الخيار محاضرة مبكرة للمادة ({codes}) لاستيفاء متطلبات الجدول."
+    return note
+
+
+def _arabic_count_schedules(n: int, casual: bool) -> str:
+    if n == 1:
+        return "خيار واحد" if casual else "جدولاً واحداً"
+    if n == 2:
+        return "خيارين" if casual else "جدولين"
+    return f"{n} خيارات" if casual else f"{n} جداول"
+
+
+def _arabic_count_hard(n: int, max_h: int) -> str:
+    return f"{n}/{max_h} مواد صعبة"
 
 
 def build_grounded_explanation(
@@ -256,38 +445,69 @@ def build_grounded_explanation(
     result: dict[str, Any],
     standing: dict[str, Any],
 ) -> dict[str, str]:
-    """Generate concise, strictly grounded bilingual explanation adapting to student's dialect/style."""
+    """Generate concise, strictly grounded bilingual explanation adapting to student's dialect/style.
+
+    Supports three distinct registers:
+      - jordanian_casual: natural Jordanian university advisor tone
+      - arabic_formal: polished formal Modern Standard Arabic (فصحى)
+      - english_formal: polished formal academic English
+    """
     schedules = result.get("schedules") or []
     notices_ar = result.get("notices_ar") or []
     notices_en = result.get("notices_en") or []
-    style = intent.get("detected_style", "arabic_formal")
+    style = intent.get("detected_style") or ("english_formal" if lang == "en" else "arabic_formal")
 
     if not schedules:
         if style == "jordanian_casual":
-            ar = "ما زبط نلاقي جدول بدون تعارض يغطي كل شروطك ضمن القواعد R1–R9. " + " ".join(notices_ar)
+            ar = "للأسف ما زبط نلاقي جدول بدون تعارض يغطي كل شروطك ضمن القواعد R1–R9."
+            if intent.get("injection_flags"):
+                ar += " " + intent["injection_notice_ar"]
+            if notices_ar:
+                ar += " " + " ".join(notices_ar)
+            ar += " جرّب تخفف شرط واحد (مثل يوم أو وقت) ومنعيد نرتّبلك إياه."
         else:
-            ar = "لم يتم العثور على جدول خالٍ من التعارض يطابق الشروط ضمن القواعد R1–R9. " + " ".join(notices_ar)
-        en = "No conflict-free schedule satisfies all requested conditions under rules R1–R9. " + " ".join(notices_en)
-        return {"en": en.strip(), "ar": ar.strip(), "style": style}
+            ar = "تعذّر إيجاد جدول خالٍ من التعارض يستوفي جميع الشروط المطلوبة وفق القواعد R1–R9."
+            if intent.get("injection_flags"):
+                ar += " " + intent["injection_notice_ar"]
+            if notices_ar:
+                ar += " " + " ".join(notices_ar)
+            ar += " يُنصح بتخفيف أحد القيود الزمنية وإعادة المحاولة."
+        en_parts = ["No conflict-free schedule satisfies all requested conditions under rules R1–R9."]
+        if intent.get("injection_flags"):
+            en_parts.append(intent["injection_notice_en"])
+        if notices_en:
+            en_parts.extend(notices_en)
+        en_parts.append("Consider relaxing one time or day constraint and trying again.")
+        return {"en": " ".join(en_parts).strip(), "ar": ar.strip(), "style": style}
 
     top = schedules[0]
+    n_sched = len(schedules)
+    sched_word_en = "schedule" if n_sched == 1 else "schedules"
+    standing_en = "academic probation" if standing["on_probation"] else "good academic standing"
+
     en_parts = [
-        f"Found {len(schedules)} conflict-free schedule(s) (GPA {standing['gpa']}, "
-        f"{standing['completed_hours']} completed hrs, {'probation' if standing['on_probation'] else 'good standing'}). "
-        f"Best option has {top['total_credits']} credits and {top['hard_courses_count']}/{top['max_hard_courses']} hard courses."
+        f"Prepared {n_sched} conflict-free {sched_word_en} based on your record "
+        f"(GPA {standing['gpa']}, {standing['completed_hours']} completed credit hours, {standing_en}). "
+        f"The top recommendation totals {top['total_credits']} credit hours with "
+        f"{top['hard_courses_count']}/{top['max_hard_courses']} high-difficulty courses."
     ]
+
     if style == "jordanian_casual":
         ar_parts = [
-            f"جهّزتلك {len(schedules)} خيارات بدون أي تعارض (معدلك {standing['gpa']}، "
-            f"ومنِجز {standing['completed_hours']} ساعة، {'وضع إنذار أكاديمي' if standing['on_probation'] else 'وضعك منتظم'}). "
-            f"أحسن خيار طلع {top['total_credits']} ساعة وفيه {top['hard_courses_count']}/{top['max_hard_courses']} مواد صعبة."
+            f"جهّزتلك {_arabic_count_schedules(n_sched, casual=True)} بدون أي تعارض "
+            f"(معدلك {standing['gpa']}، ومنجز {standing['completed_hours']} ساعة، "
+            f"{'عليك إنذار أكاديمي' if standing['on_probation'] else 'وضعك الأكاديمي تمام'}). "
+            f"أحسن خيار طلع {top['total_credits']} ساعة وفيه {_arabic_count_hard(top['hard_courses_count'], top['max_hard_courses'])}."
         ]
     else:
         ar_parts = [
-            f"تم اقتراح {len(schedules)} جدول/جداول خالية من التعارض (المعدل {standing['gpa']}، "
-            f"الساعات المنجزة {standing['completed_hours']}، {'إنذار أكاديمي' if standing['on_probation'] else 'وضع أكاديمي منتظم'}). "
-            f"أفضل خيار يتضمن {top['total_credits']} ساعة و{top['hard_courses_count']}/{top['max_hard_courses']} مواد صعبة."
+            f"تم إعداد {_arabic_count_schedules(n_sched, casual=False)} خالية من التعارض بناءً على سجلك الأكاديمي "
+            f"(المعدل التراكمي {standing['gpa']}، الساعات المنجزة {standing['completed_hours']}، "
+            f"{'تحت الإنذار الأكاديمي' if standing['on_probation'] else 'وضع أكاديمي منتظم'}). "
+            f"يتضمن الخيار الأعلى أولوية {top['total_credits']} ساعة معتمدة "
+            f"و{_arabic_count_hard(top['hard_courses_count'], top['max_hard_courses'])}."
         ]
+
     if intent.get("injection_flags"):
         en_parts.append(intent["injection_notice_en"])
         ar_parts.append(intent["injection_notice_ar"])
@@ -295,12 +515,16 @@ def build_grounded_explanation(
         en_parts.extend(notices_en)
         ar_parts.extend(notices_ar)
     if top.get("preferences_unsatisfied"):
-        en_parts.append("Note: " + " ".join(top["preferences_unsatisfied"]))
-        ar_parts.append(("تنبيه عالسريع: " if style == "jordanian_casual" else "ملاحظة حول التفضيلات: ") + " ".join(top["preferences_unsatisfied"]))
-    en_parts.append("Advisory only — the system never registers you automatically (Art. 19).")
+        en_parts.append("Preference note: " + " ".join(top["preferences_unsatisfied"]))
+        localized_notes = [_localize_pref_note_ar(n, style) for n in top["preferences_unsatisfied"]]
+        prefix_ar = "تنبيه عالسريع: " if style == "jordanian_casual" else "ملاحظة حول التفضيلات: "
+        ar_parts.append(prefix_ar + " ".join(localized_notes))
+
+    en_parts.append("This recommendation is advisory only — the system never registers courses automatically (Article 19).")
     ar_parts.append(
-        "هاد اقتراح استشاري فقط — التسجيل النهائي بكون من خلالك (المادة 19)."
+        "هاد اقتراح استشاري فقط — التسجيل النهائي بكون من خلالك وما بنسجّل عنك تلقائياً (المادة 19)."
         if style == "jordanian_casual"
-        else "هذا الاقتراح استشاري فقط ولا يُعد تسجيلاً نهائياً (المادة 19)."
+        else "هذا الاقتراح استشاري فقط ولا يُعد تسجيلاً نهائياً أو تلقائياً للمواد (المادة 19)."
     )
     return {"en": " ".join(en_parts), "ar": " ".join(ar_parts), "style": style}
+
