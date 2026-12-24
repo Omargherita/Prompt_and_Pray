@@ -367,12 +367,118 @@ def _extract_standard_pdf_rows(
     }
 
 
+def _detect_pdf_rtl_reversed_digits(norm_text: str) -> bool:
+    """Detect whether PyMuPDF extracted Arabic-Indic/Latin digits in reversed RTL visual order (e.g. '6202' for 2026)."""
+    normal_years = len(re.findall(r"(?<!\d)20[12]\d(?!\d)", norm_text))
+    reversed_years = len(re.findall(r"(?<!\d)\d[12]02(?!\d)", norm_text))
+    return reversed_years > normal_years
+
+
+def _extract_printed_gpa_and_hours(norm_text: str, rtl_reversed: bool) -> tuple[float | None, int | None]:
+    """Deterministically extract printed GPA and completed hours across RTL/LTR & reversed/normal digit PDFs."""
+    printed_gpa: float | None = None
+    printed_hours: int | None = None
+
+    gpa_patterns = [
+        r"المعدل\s+التراكمي\s*[:\-]?\s*(\d+\.\d{1,2})",
+        r"(\d+\.\d{1,2})\s*[:\-]\s*المعدل\s+التراكمي",
+        r"(?:Cumulative\s+GPA|GPA)\s*[:\-]?\s*(\d+\.\d{1,2})",
+    ]
+    for pat in gpa_patterns:
+        m = re.search(pat, norm_text, re.I)
+        if not m:
+            continue
+        raw_g = m.group(1).strip()
+        try:
+            gval = float(raw_g)
+            # Reversed decimal like "38.2" (2.83), "00.3" (3.00), "01.2" (2.10)
+            if re.match(r"^\d{2}\.\d$", raw_g) or (rtl_reversed and re.match(r"^\d+\.\d+$", raw_g)) or gval > 4.5:
+                rev_val = float(raw_g[::-1])
+                if 0.0 <= rev_val <= 4.0:
+                    gval = rev_val
+            if 0.0 <= gval <= 4.0:
+                printed_gpa = round(gval, 2)
+                break
+        except ValueError:
+            continue
+
+    hrs_patterns = [
+        r"عدد\s+الساعات\s*(?:المقطوعة|المنجزة)?\s*[:\-]\s*(\d{1,3})",
+        r"الساعات\s+المعتمدة\s+المنجزة\s*[:\-]?\s*(\d{1,3})",
+        r"(\d{1,3})\s*[:\-]\s*الساعات\s+المعتمدة\s+المنجزة",
+        r"(?:Completed\s+Hours|Credit\s+Hours)\s*[:\-]?\s*(\d{1,3})",
+    ]
+    for pat in hrs_patterns:
+        m = re.search(pat, norm_text, re.I)
+        if not m:
+            continue
+        raw_h = m.group(1).strip()
+        try:
+            hval = int(raw_h[::-1]) if (rtl_reversed or (len(raw_h) >= 2 and raw_h.startswith("0"))) else int(raw_h)
+            if 0 <= hval <= 250:
+                printed_hours = hval
+                break
+        except ValueError:
+            continue
+
+    return printed_gpa, printed_hours
+
+
+_ARABIC_GRADE_CHARS = set("أاإآبجدهف")
+
+
+def _extract_grade_token_from_row(toks: list[str], joined: str) -> str:
+    """Extract Arabic/Latin/flipped/compound/split-sign grade tokens from a PDF row band."""
+    if re.search(r"تدرس\s*/\s*(?:هـ?|f)|(?:هـ?|f)\s*/\s*تدرس", joined, re.I):
+        return "تدرس/هـ"
+    if "تدرس" in joined:
+        return "تدرس"
+    if "معفى" in joined or "معفي" in joined:
+        return "معفى"
+    if "ناجح" in joined:
+        return "ناجح"
+    if "راسب" in joined:
+        return "هـ"
+    if "منسحب" in joined:
+        return "W"
+    if "غير مكتمل" in joined:
+        return "I"
+
+    cleaned_toks = [re.sub(r"[\*\$]+", "", t).replace("\u0640", "").strip() for t in toks]
+    cleaned_toks = [t for t in cleaned_toks if t]
+
+    for i in range(len(cleaned_toks) - 1):
+        a, b = cleaned_toks[i], cleaned_toks[i + 1]
+        if a in {"+", "-"} and b in _ARABIC_GRADE_CHARS:
+            return b + a
+        if b in {"+", "-"} and a in _ARABIC_GRADE_CHARS:
+            return a + b
+
+    ar_grade_re = re.compile(r"^[+-]?[أاإآبجدهف][+-]?$")
+    glued_ar_re = re.compile(r"^([1-9])([+-]?[أاإآبجدهف][+-]?)$")
+    latin_grade_re = re.compile(r"^(?:[ABCDF][+-]?|W|I|P|TR|T)$", re.I)
+
+    for t in cleaned_toks:
+        if ar_grade_re.match(t) and t not in {"+", "-"}:
+            return t
+        m_cg = glued_ar_re.match(t)
+        if m_cg:
+            return m_cg.group(2)
+
+    for t in cleaned_toks:
+        if latin_grade_re.match(t):
+            return t.upper()
+
+    return ""
+
+
 def _extract_report_sample_pdf(
     pdf_bytes: bytes, catalog_by_code: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
-    """Parse 2-column Arabic-digit alternate report layout (report-sample/plan-report.pdf).
+    """Parse 2-column Arabic-digit alternate report layout (report-sample/plan-report.pdf & real HU PDFs).
 
-    Uses PyMuPDF word bounding boxes + visual RTL de-reversal + Page-2 equivalent-course ('مك') mapping.
+    Uses PyMuPDF word bounding boxes + automatic RTL digit-order detection + multi-page support
+    + external equivalent-course ('مك') mapping.
     """
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     full_raw = "\n".join(p.get_text("text") for p in doc)
@@ -384,266 +490,256 @@ def _extract_report_sample_pdf(
     y1_r, y2_r = compute_pdf_pii_band_ratios(doc[0], fallback_y1_ratio=0.045, fallback_y2_ratio=0.145)
     masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=y2_r, y1_ratio=y1_r)
 
-    # Extract printed GPA & completed hours from header text (handle reversed digits like ٣٨٫٢ -> 2.83, ٠١١ -> 110)
     norm_full = normalize_digits(unfold_presentation_forms(full_raw))
-    printed_gpa: float | None = None
-    printed_hours: int | None = None
-    m_gpa = re.search(r"المعدل\s+التراكمي\s*:?\s*([\d\.]+)", norm_full)
-    if m_gpa:
-        raw_g = m_gpa.group(1)
-        # Check if reversed (e.g., "38.2" -> "2.83")
-        try:
-            gval = float(raw_g)
-            if gval > 4.5 and re.match(r"^\d+\.\d+$", raw_g):
-                gval = float(raw_g[::-1])
-            printed_gpa = gval
-        except ValueError:
-            pass
-    m_hrs = re.search(r"عدد\s+الساعات\s*:\s*(\d+)", norm_full)
-    if m_hrs:
-        raw_h = m_hrs.group(1)
-        hval = int(raw_h[::-1]) if raw_h.startswith("0") else int(raw_h)
-        printed_hours = hval
+    rtl_reversed = _detect_pdf_rtl_reversed_digits(norm_full)
+    printed_gpa, printed_hours = _extract_printed_gpa_and_hours(norm_full, rtl_reversed)
 
-    # First pass: collect equivalent course completions from Page 2 ("المواد المدروسة من خارج الخطة")
-    eq_map: dict[str, dict[str, Any]] = {}  # target_plan_code -> {eq_code, credits, grade, status, term}
-    if doc.page_count >= 2:
-        p2_words = doc[1].get_text("words")
-        # Anchor each row on Page 2 by an external 88100xxxxx code (rightmost column on Page 2)
-        p2_anchors: list[tuple[float, str]] = []
-        for x0, y0, x1, y1, w, *_ in p2_words:
-            d = normalize_digits(unfold_presentation_forms(w)).strip()
-            if re.match(r"^\d{10}$", d) and d[::-1].startswith("88100") and x0 > doc[1].rect.width * 0.8:
-                p2_anchors.append((y0, d[::-1]))
-        p2_anchors.sort(key=lambda a: a[0])
-        for idx, (ay, ext_code) in enumerate(p2_anchors):
-            next_y = p2_anchors[idx + 1][0] - 2 if idx + 1 < len(p2_anchors) else ay + 30
-            band = [
-                (x0, normalize_digits(unfold_presentation_forms(w)).strip())
-                for x0, y0, _, _, w, *_ in p2_words
-                if ay - 4 <= y0 < min(next_y, ay + 28)
-            ]
-            band.sort(key=lambda item: -item[0])  # right-to-left
-            tokens = [w for _, w in band if w]
-            joined = " ".join(tokens)
-            # Find the plan course code (starts with 77)
-            plan_code = ""
-            for t in tokens:
-                if re.match(r"^\d{10}$", t) and t[::-1].startswith("77"):
-                    plan_code = t[::-1]
-                    break
-            if not plan_code:
-                continue
-            yr = ""
-            for t in tokens:
-                if re.match(r"^\d{4}$", t) and t[::-1].startswith("202"):
-                    yr = t[::-1]
-                    break
-            sem = "1"
-            if "الثاني" in joined:
-                sem = "2"
-            elif "الصيفي" in joined:
-                sem = "S"
-            term_s = f"{yr}-{sem}" if yr else ""
-            cr_val = 3
-            grade_tok = ""
-            if "معفى" in joined:
-                grade_tok = "معفى"
-            else:
+    # First pass: collect equivalent course completions from any page containing "المواد المدروسة من خارج الخطة"
+    eq_map: dict[str, dict[str, Any]] = {}
+    eq_page_indices: set[int] = set()
+    for p_idx in range(1, doc.page_count):
+        p_txt = normalize_digits(unfold_presentation_forms(doc[p_idx].get_text("text")))
+        if "خارج الخطة" in p_txt or "المواد المدروسة" in p_txt:
+            eq_page_indices.add(p_idx)
+            p2_words = doc[p_idx].get_text("words")
+            p2_anchors: list[tuple[float, str]] = []
+            for x0, y0, x1, y1, w, *_ in p2_words:
+                d = normalize_digits(unfold_presentation_forms(w)).strip()
+                if re.match(r"^\d{7,10}$", d) and x0 > doc[p_idx].rect.width * 0.78:
+                    code_cand = d[::-1] if rtl_reversed else d
+                    if code_cand.startswith("88100") or len(code_cand) >= 8:
+                        p2_anchors.append((y0, code_cand))
+            p2_anchors.sort(key=lambda a: a[0])
+            for idx, (ay, ext_code) in enumerate(p2_anchors):
+                next_y = p2_anchors[idx + 1][0] - 2 if idx + 1 < len(p2_anchors) else ay + 30
+                band = [
+                    (x0, normalize_digits(unfold_presentation_forms(w)).strip())
+                    for x0, y0, _, _, w, *_ in p2_words
+                    if ay - 4 <= y0 < min(next_y, ay + 28)
+                ]
+                band.sort(key=lambda item: -item[0])
+                tokens = [w for _, w in band if w]
+                joined = " ".join(tokens)
+                plan_code = ""
                 for t in tokens:
-                    if t in {"أ", "ب", "ج", "د", "ه", "هـ", "أ+", "أ-", "ب+", "ب-", "ج+", "ج-", "د+", "+ب", "-ب", "+ج", "-ج", "+أ", "-أ", "+د"}:
-                        grade_tok = t
-                        break
-                    m_cr_g = re.match(r"^([1-9])([+-]?[أابجده])", t)
-                    if m_cr_g:
-                        cr_val = int(m_cr_g.group(1))
-                        grade_tok = m_cr_g.group(2)
-                        break
-            g_code, g_status = normalize_grade(grade_tok)
-            if "معفى" in joined:
-                g_code, g_status = "EXEMPT", "exempt"
-            eq_map[plan_code] = {
-                "eq_code": ext_code,
-                "credits": cr_val,
-                "grade": g_code,
-                "status": g_status,
-                "term": term_s,
-            }
-
-    # Parse Page 1 using exact X-coordinate column split (right table >= mid_x, left table < mid_x)
-    p1 = doc[0]
-    pw = p1.rect.width
-    mid_x = pw * 0.505  # Two courses side-by-side per row
-
-    p1_words = p1.get_text("words")
-    doc.close()
-
-    # Determine bucket sections & required/completed hours from Page 1 headers
-    bucket_summary: dict[str, dict[str, int]] = {}
-    # Known university/faculty/required/elective headers from the report
-    p1_lines_all: dict[int, list[tuple[float, str]]] = {}
-    for x0, y0, x1, y1, w, *_ in p1_words:
-        yk = int(round(y0 / 4.0) * 4)
-        p1_lines_all.setdefault(yk, []).append((x0, unfold_presentation_forms(w)))
-
-    # Map y ranges to requirement buckets
-    bucket_markers: list[tuple[float, str]] = []
-    cur_bucket = "university"
-    for yk in sorted(p1_lines_all):
-        line_txt = " ".join(w for _, w in sorted(p1_lines_all[yk], key=lambda item: -item[0]))
-        norm_l = normalize_digits(line_txt)
-        if "متطلبات الجامعة" in norm_l:
-            bkey = "university_elective" if "اختيارية" in norm_l else "university"
-            bucket_markers.append((yk, bkey))
-            req_m = re.search(r"عدد\s+الساعات\s*:\s*(\d+)", norm_l)
-            done_m = re.search(r"المقطوعة\s*:\s*(\d+)", norm_l)
-            if req_m and done_m:
-                req_v = int(req_m.group(1)[::-1]) if len(req_m.group(1)) == 2 and req_m.group(1) not in {"15", "12"} and req_m.group(1)[::-1] in {"15", "12", "21", "75", "65", "9"} else int(req_m.group(1))
-                done_v = int(done_m.group(1)[::-1]) if len(done_m.group(1)) == 2 and done_m.group(1)[::-1] in {"15", "12", "21", "75", "65", "9"} else int(done_m.group(1))
-                bucket_summary[bkey] = {"required": req_v, "completed": done_v}
-        elif "متطلبات الكلية" in norm_l:
-            bucket_markers.append((yk, "faculty"))
-        elif "متطلبات التخصص" in norm_l:
-            bkey = "elective" if "اختيارية" in norm_l else "required"
-            bucket_markers.append((yk, bkey))
-        elif "الاستدراكية" in norm_l:
-            bucket_markers.append((yk, "remedial"))
-
-    def bucket_for_y(y_val: float) -> str:
-        b = "university"
-        for my, mb in bucket_markers:
-            if y_val >= my:
-                b = mb
-        return b
-
-    # Extract each course record anchored by a 7-to-10-digit code token inside either right or left half
-    def extract_half(words_half: list[tuple[float, float, float, float, str]]) -> list[dict[str, Any]]:
-        anchors: list[tuple[float, str, float]] = []  # (y0, decoded_code, x0)
-        for x0, y0, x1, y1, w in words_half:
-            d = normalize_digits(w).strip()
-            if re.match(r"^\d{7,10}$", d):
-                rev = d[::-1]
-                # Filter out equivalent codes that start with 88100 (those appear right under 'مك')
-                if rev.startswith("88100"):
+                    if re.match(r"^\d{7,10}$", t):
+                        cand = t[::-1] if rtl_reversed else t
+                        if cand != ext_code and not cand.startswith("88100"):
+                            plan_code = cand
+                            break
+                if not plan_code:
                     continue
-                if rev in catalog_by_code or rev.startswith(("77", "110")):
-                    anchors.append((y0, rev, x0))
+                yr = ""
+                for t in tokens:
+                    if re.match(r"^\d{4}$", t):
+                        yc = t[::-1] if rtl_reversed else t
+                        if re.match(r"^20[12]\d$", yc):
+                            yr = yc
+                            break
+                sem = "1"
+                if "الثاني" in joined:
+                    sem = "2"
+                elif "الصيفي" in joined:
+                    sem = "S"
+                term_s = f"{yr}-{sem}" if yr else ""
+                cr_val = 3
+                grade_tok = _extract_grade_token_from_row(tokens, joined)
+                g_code, g_status = normalize_grade(grade_tok)
+                if "معفى" in joined or "معفي" in joined:
+                    g_code, g_status = "EXEMPT", "exempt"
+                eq_map[plan_code] = {
+                    "eq_code": ext_code,
+                    "credits": cr_val,
+                    "grade": g_code,
+                    "status": g_status,
+                    "term": term_s,
+                }
 
-        anchors.sort(key=lambda a: a[0])
-        out: list[dict[str, Any]] = []
-        for idx, (ay, code, _) in enumerate(anchors):
-            next_y = anchors[idx + 1][0] - 2 if idx + 1 < len(anchors) else ay + 24
-            band = [(x0, y0, normalize_digits(w).strip()) for x0, y0, _, _, w in words_half if ay - 3 <= y0 < min(next_y, ay + 24)]
-            band.sort(key=lambda item: (round(item[1] / 6), -item[0]))
-            toks = [t for _, _, t in band if t]
-            joined = " ".join(toks)
-            bkt = bucket_for_y(ay)
+    # Parse Page 1 (and any non-equivalent continuation pages) using X-coordinate 2-column split
+    bucket_summary: dict[str, dict[str, int]] = {}
+    courses_all: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    warnings_ar: list[str] = []
 
-            # Check if completed via equivalent course on Page 2
-            eq_info = eq_map.get(code)
-            if eq_info:
-                cr = int(catalog_by_code[code]["credits"]) if code in catalog_by_code else eq_info["credits"]
+    for p_idx in range(doc.page_count):
+        if p_idx in eq_page_indices:
+            continue
+        page = doc[p_idx]
+        pw = page.rect.width
+        ph = page.rect.height
+        mid_x = pw * 0.505
+        p_words = page.get_text("words")
+
+        p_lines_all: dict[int, list[tuple[float, str]]] = {}
+        for x0, y0, x1, y1, w, *_ in p_words:
+            yk = int(round(y0 / 4.0) * 4)
+            p_lines_all.setdefault(yk, []).append((x0, unfold_presentation_forms(w)))
+
+        bucket_markers: list[tuple[float, str]] = []
+        for yk in sorted(p_lines_all):
+            line_txt = " ".join(w for _, w in sorted(p_lines_all[yk], key=lambda item: -item[0]))
+            norm_l = normalize_digits(line_txt)
+            if "متطلبات الجامعة" in norm_l:
+                bkey = "university_elective" if "اختيارية" in norm_l else "university"
+                bucket_markers.append((yk, bkey))
+                req_m = re.search(r"عدد\s+الساعات\s*:\s*(\d+)", norm_l)
+                done_m = re.search(r"المقطوعة\s*:\s*(\d+)", norm_l)
+                if req_m and done_m:
+                    r_raw, d_raw = req_m.group(1), done_m.group(1)
+                    req_v = int(r_raw[::-1]) if (rtl_reversed and len(r_raw) >= 2) else int(r_raw)
+                    done_v = int(d_raw[::-1]) if (rtl_reversed and len(d_raw) >= 2) else int(d_raw)
+                    bucket_summary[bkey] = {"required": req_v, "completed": done_v}
+            elif "متطلبات الكلية" in norm_l:
+                bucket_markers.append((yk, "faculty"))
+            elif "متطلبات التخصص" in norm_l:
+                bkey = "elective" if "اختيارية" in norm_l else "required"
+                bucket_markers.append((yk, bkey))
+            elif "الاستدراكية" in norm_l:
+                bucket_markers.append((yk, "remedial"))
+
+        def bucket_for_y(y_val: float, _markers=bucket_markers) -> str:
+            b = "university"
+            for my, mb in _markers:
+                if y_val >= my:
+                    b = mb
+            return b
+
+        def extract_half(words_half: list[tuple[float, float, float, float, str]]) -> list[dict[str, Any]]:
+            anchors: list[tuple[float, str, float]] = []
+            for x0, y0, x1, y1, w in words_half:
+                d = normalize_digits(w).strip()
+                if not re.match(r"^\d{7,10}$", d):
+                    continue
+                rev = d[::-1]
+                if d in catalog_by_code:
+                    code = d
+                elif rev in catalog_by_code:
+                    code = rev
+                else:
+                    code = rev if rtl_reversed else d
+                if code.startswith("88100"):
+                    continue
+                anchors.append((y0, code, x0))
+
+            anchors.sort(key=lambda a: a[0])
+            out: list[dict[str, Any]] = []
+            for idx, (ay, code, _) in enumerate(anchors):
+                next_y = anchors[idx + 1][0] - 2 if idx + 1 < len(anchors) else ay + 26
+                band = [
+                    (x0, y0, normalize_digits(w).strip())
+                    for x0, y0, _, _, w in words_half
+                    if ay - 3 <= y0 < min(next_y, ay + 26)
+                ]
+                band.sort(key=lambda item: (round(item[1] / 6), -item[0]))
+                toks = [t for _, _, t in band if t]
+                joined = " ".join(toks)
+                bkt = bucket_for_y(ay)
+
+                eq_info = eq_map.get(code)
+                if eq_info:
+                    cr = int(catalog_by_code[code]["credits"]) if code in catalog_by_code else eq_info["credits"]
+                    out.append(
+                        {
+                            "raw_code": code,
+                            "catalog_code": code if code in catalog_by_code else "",
+                            "equivalent_code": eq_info["eq_code"],
+                            "name": catalog_by_code[code]["name"] if code in catalog_by_code else code,
+                            "credits": cr,
+                            "grade": eq_info["grade"],
+                            "status": eq_info["status"],
+                            "term": eq_info["term"],
+                            "bucket": bkt,
+                            "confidence": 0.99,
+                            "needs_confirmation": False,
+                            "note": f"Equivalent course {eq_info['eq_code']} mapped from page 2 (مك).",
+                            "note_ar": f"مادة معادلة برمز {eq_info['eq_code']} (مك).",
+                            "include_in_kb": 1,
+                        }
+                    )
+                    continue
+
+                yr = ""
+                for t in toks:
+                    if re.match(r"^\d{4}$", t):
+                        yc = t[::-1] if rtl_reversed else t
+                        if re.match(r"^20[12]\d$", yc):
+                            yr = yc
+                            break
+                sem = ""
+                if "الأول" in joined or "الاول" in joined:
+                    sem = "1"
+                elif "الثاني" in joined:
+                    sem = "2"
+                elif "الصيفي" in joined:
+                    sem = "S"
+                term_s = f"{yr}-{sem}" if (yr and sem) else ""
+
+                grade_tok = _extract_grade_token_from_row(toks, joined)
+
+                if not grade_tok and not term_s:
+                    continue
+
+                g_code, g_status = normalize_grade(grade_tok)
+                if code in catalog_by_code:
+                    cr = int(catalog_by_code[code]["credits"])
+                    cname = catalog_by_code[code]["name"]
+                else:
+                    cr = 0 if code.endswith(("096", "098")) else 3
+                    for t in toks:
+                        if re.match(r"^[1-6]$", t):
+                            cr = int(t)
+                            break
+                    cname = "مساق استدراكي / امتحان مستوى" if bkt == "remedial" else code
+
+                note = ""
+                note_ar = ""
+                needs_conf = False
+                if g_status == "retaking_failed":
+                    note = "Previously failed (هـ) and currently retaking (تدرس) — prior F counts in GPA until final grade is posted."
+                    note_ar = "مادة راسبة سابقاً (هـ) وقيد الإعادة حالياً (تدرس) — يُحتسب الرسوب السابق في المعدل حتى صدور العلامة النهائية."
+                    needs_conf = True
+                elif g_status == "in_progress":
+                    note = "In progress (تدرس) — counts in neither GPA nor completed hours."
+                    note_ar = "قيد الدراسة حالياً (تدرس) — لا تدخل في المعدل أو الساعات المقطوعة."
+                elif g_status == "exempt":
+                    note = "Exempted remedial course (معفى)."
+                    note_ar = "مادة استدراكية معفاة (معفى)."
+                elif code not in catalog_by_code and bkt != "remedial":
+                    note = f"Code '{code}' not in active catalog; please verify credits/name."
+                    note_ar = f"الرمز {code} غير موجود في دليل المواد النشط؛ يُرجى التحقق من الساعات والاسم."
+                    warnings.append(note)
+                    warnings_ar.append(note_ar)
+                    needs_conf = True
+
                 out.append(
                     {
                         "raw_code": code,
                         "catalog_code": code if code in catalog_by_code else "",
-                        "equivalent_code": eq_info["eq_code"],
-                        "name": catalog_by_code[code]["name"] if code in catalog_by_code else code,
+                        "equivalent_code": "",
+                        "name": cname,
                         "credits": cr,
-                        "grade": eq_info["grade"],
-                        "status": eq_info["status"],
-                        "term": eq_info["term"],
+                        "grade": g_code,
+                        "status": g_status,
+                        "term": term_s,
                         "bucket": bkt,
-                        "confidence": 0.99,
-                        "needs_confirmation": False,
-                        "note": f"Equivalent course {eq_info['eq_code']} mapped from page 2 (مك).",
+                        "confidence": 0.96 if (g_status != "unknown" and not needs_conf) else 0.65,
+                        "needs_confirmation": needs_conf or g_status == "unknown",
+                        "note": note,
+                        "note_ar": note_ar,
                         "include_in_kb": 1,
                     }
                 )
-                continue
+            return out
 
-            # Parse credits, grade, term from the row band
-            yr = ""
-            for t in toks:
-                if re.match(r"^\d{4}$", t) and t[::-1].startswith("202"):
-                    yr = t[::-1]
-                    break
-            sem = ""
-            if "الأول" in joined or "الاول" in joined:
-                sem = "1"
-            elif "الثاني" in joined:
-                sem = "2"
-            elif "الصيفي" in joined:
-                sem = "S"
-            term_s = f"{yr}-{sem}" if (yr and sem) else ""
+        min_y = (ph * y2_r) if p_idx == 0 else 20.0
+        right_words = [(x0, y0, x1, y1, unfold_presentation_forms(w)) for x0, y0, x1, y1, w, *_ in p_words if x0 >= mid_x and y0 > min_y]
+        left_words = [(x0, y0, x1, y1, unfold_presentation_forms(w)) for x0, y0, x1, y1, w, *_ in p_words if x0 < mid_x and y0 > min_y]
+        courses_all.extend(extract_half(right_words) + extract_half(left_words))
 
-            grade_tok = ""
-            if "تدرس/" in joined or "تدرس /" in joined:
-                grade_tok = "تدرس/هـ"
-            elif "تدرس" in joined:
-                grade_tok = "تدرس"
-            elif "معفى" in joined:
-                grade_tok = "معفى"
-            elif "ناجح" in joined:
-                grade_tok = "ناجح"
-            else:
-                for t in toks:
-                    t_clean = re.sub(r"[\*\$]+", "", t)
-                    if t_clean in {"أ", "ب", "ج", "د", "ه", "هـ", "أ+", "أ-", "ب+", "ب-", "ج+", "ج-", "د+", "+أ", "-أ", "+ب", "-ب", "+ج", "-ج", "+د"}:
-                        grade_tok = t_clean
-                        break
-                    m_cg = re.match(r"^([1-9])([+-]?[أابجده])", t_clean)
-                    if m_cg:
-                        grade_tok = m_cg.group(2)
-                        break
+    doc.close()
+    courses = courses_all
 
-            # Skip blank (not yet taken) rows in the plan template
-            if not grade_tok and not term_s:
-                continue
-
-            g_code, g_status = normalize_grade(grade_tok)
-            if code in catalog_by_code:
-                cr = int(catalog_by_code[code]["credits"])
-                cname = catalog_by_code[code]["name"]
-            else:
-                cr = 0 if code in {"1101096", "1102096"} else 3
-                cname = "مساق استدراكي / امتحان مستوى" if bkt == "remedial" else code
-
-            note = ""
-            needs_conf = False
-            if g_status == "retaking_failed":
-                note = "Previously failed (هـ) and currently retaking (تدرس) — prior F counts in GPA until final grade is posted."
-                needs_conf = True
-            elif g_status == "in_progress":
-                note = "In progress (تدرس) — counts in neither GPA nor completed hours."
-            elif g_status == "exempt":
-                note = "Exempted remedial course (معفى)."
-
-            out.append(
-                {
-                    "raw_code": code,
-                    "catalog_code": code if code in catalog_by_code else "",
-                    "equivalent_code": "",
-                    "name": cname,
-                    "credits": cr,
-                    "grade": g_code,
-                    "status": g_status,
-                    "term": term_s,
-                    "bucket": bkt,
-                    "confidence": 0.96 if g_status != "unknown" else 0.5,
-                    "needs_confirmation": needs_conf or g_status == "unknown",
-                    "note": note,
-                    "include_in_kb": 1,
-                }
-            )
-        return out
-
-    right_words = [(x0, y0, x1, y1, unfold_presentation_forms(w)) for x0, y0, x1, y1, w, *_ in p1_words if x0 >= mid_x and y0 > 130]
-    left_words = [(x0, y0, x1, y1, unfold_presentation_forms(w)) for x0, y0, x1, y1, w, *_ in p1_words if x0 < mid_x and y0 > 130]
-
-    courses = extract_half(right_words) + extract_half(left_words)
-
-    # Deduplicate by raw_code (preferring graded/exempt over blank)
+    # Deduplicate by raw_code (preferring graded/exempt over blank/unknown)
     dedup: dict[str, dict[str, Any]] = {}
     for c in courses:
         k = c["raw_code"]
@@ -660,12 +756,10 @@ def _extract_report_sample_pdf(
 
     questions: list[str] = []
     questions_ar: list[str] = []
-    warnings: list[str] = []
-    warnings_ar: list[str] = []
     for c in courses:
         if c["status"] == "retaking_failed":
             questions.append(
-                f"Course {c['raw_code']} ({c['name']}) shows 'تدرس/هـ' (retaking after fail). Counting prior fail (هـ = 0.0) matches printed GPA 2.83. Please confirm."
+                f"Course {c['raw_code']} ({c['name']}) shows 'تدرس/هـ' (retaking after fail). Counting prior fail (هـ = 0.0) until final grade posts. Please confirm."
             )
             questions_ar.append(
                 f"المادة {c['raw_code']} ({c['name']}) تظهر بحالة 'تدرس/هـ' (إعادة بعد رسوب). تم احتساب الرسوب السابق (هـ = 0.0) مؤقتاً؛ يُرجى التأكيد."
@@ -673,6 +767,10 @@ def _extract_report_sample_pdf(
         if c["status"] == "unknown":
             questions.append(f"Unreadable grade for {c['raw_code']}. Please select the grade.")
             questions_ar.append(f"تعذّرت قراءة التقدير للمادة {c['raw_code']}. يُرجى اختيار التقدير الصحيح.")
+
+    if printed_gpa is None:
+        warnings.append("Printed GPA was not detected in the PDF header; using deterministic GPA calculation.")
+        warnings_ar.append("لم يتم العثور على المعدل التراكمي المطبوع في ترويسة الملف؛ سيتم اعتماد الحساب الحتمي مباشرةً.")
 
     return {
         "parser_method": "pymupdf_report_sample_twocol_local",
@@ -886,6 +984,10 @@ def parse_study_plan_file(
         res = _extract_standard_pdf_rows(file_bytes, catalog_by_code)
         if len(res["courses"]) >= 1:
             return res
+        # Fallback: try 2-column report parser before falling back to scanned OCR
+        res_twocol = _extract_report_sample_pdf(file_bytes, catalog_by_code)
+        if len(res_twocol["courses"]) >= 1:
+            return res_twocol
         # Scanned PDF fallback: render page 1 and run local OCR
         doc = pymupdf.open(stream=file_bytes, filetype="pdf")
         pix = doc[0].get_pixmap(dpi=200)
