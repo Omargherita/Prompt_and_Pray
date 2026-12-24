@@ -16,7 +16,7 @@ const latinFont = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Hashemite University Registration Advisor | المرشد الذكي للتسجيل",
+  title: "The Hashemite University | المرشد الذكي للتسجيل في الجامعة الهاشمية",
   description:
     "Bilingual Arabic/English academic registration advisor for The Hashemite University with deterministic scheduling, local privacy controls, and consent-gated advisor chat.",
 };

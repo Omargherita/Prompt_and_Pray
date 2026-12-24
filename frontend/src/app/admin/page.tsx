@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, FileUp, ShieldAlert, Star, ShieldCheck, Plus } from "lucide-react";
+import { datasetLabel } from "@/lib/datasetLabel";
 import { Navbar } from "@/components/Navbar";
 import { Bidi } from "@/components/BidiText";
 import { apiFetch } from "@/lib/api";
@@ -148,7 +149,7 @@ export default function AdminPage() {
             >
               {datasets.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {`\u2066#${d.id}\u2069`} — {lang === "ar" ? d.label_ar : d.label_en} {d.is_default ? "(default)" : ""}
+                  {`\u2066#${d.id}\u2069`} — {datasetLabel(d, lang)} {d.is_default ? (lang === "ar" ? "(افتراضي)" : "(default)") : ""}
                 </option>
               ))}
             </select>
@@ -163,7 +164,7 @@ export default function AdminPage() {
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between">
-                  <span className="font-semibold">{lang === "ar" ? d.label_ar : d.label_en}</span>
+                  <span className="font-semibold">{datasetLabel(d, lang)}</span>
                   {d.is_default ? (
                     <span className="rounded bg-[var(--ok-soft)] px-2 py-0.5 text-[10px] text-[var(--ok)]">{lang === "ar" ? "افتراضي" : "Default"}</span>
                   ) : (

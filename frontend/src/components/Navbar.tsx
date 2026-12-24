@@ -39,8 +39,8 @@ export function Navbar({ user }: { user: User | null }) {
               <span className="hidden sm:inline">{t("appName")}</span>
               <span className="sm:hidden">{lang === "ar" ? "مرشد التسجيل" : "Registration"}</span>
             </h1>
-            <div className="truncate text-[10px] text-[var(--ink-muted)]">{t("universityName")}</div>
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ok)]">
+            <div className="text-[11px] leading-tight text-[var(--ink-muted)]">{t("universityName")}</div>
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-[var(--ok)]">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{t("offlineBadge")}</span>
             </div>
