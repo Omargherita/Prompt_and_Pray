@@ -67,7 +67,9 @@ def _consent_filtered_session(conn, sess_row: Any) -> dict[str, Any]:
 
 
 @router.post("/upload")
-@router.post("/upload/{slot}")
+@router.post("/upload/{slot:path}")
+@router.put("/upload")
+@router.put("/upload/{slot:path}")
 async def advisor_upload_forbidden(request: Request, advisor: dict = Depends(require_advisor)):
     """Advisors are STRICTLY forbidden from uploading any files (server-side enforcement)."""
     with db_session() as conn:
@@ -77,7 +79,7 @@ async def advisor_upload_forbidden(request: Request, advisor: dict = Depends(req
             actor_role="advisor",
             action="advisor_upload_blocked",
             status="denied",
-            detail={"path": str(request.url.path)},
+            detail={"method": request.method, "path": str(request.url.path)},
         )
     raise HTTPException(
         status_code=403,

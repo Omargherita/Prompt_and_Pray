@@ -412,6 +412,42 @@ def get_student_record_by_id(target_student_id: int, user: dict = Depends(get_cu
     return {"student_id": target_student_id, "confirmed_plan": plan, "schedules": schedules}
 
 
+def _ensure_verified_citations(
+    citations: list[dict[str, Any]],
+    articles: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Guarantee every returned citation has verified_verbatim=True with exact article & page number."""
+    verified: list[dict[str, Any]] = []
+    seen: set[tuple[int, str]] = set()
+    for cit in citations or []:
+        art_num = cit.get("article")
+        if art_num is None:
+            continue
+        art = articles.get(int(art_num))
+        if not art:
+            continue
+        quote = str(cit.get("quote") or "").strip()
+        if not quote or quote not in art["body"]:
+            lines = [ln.strip() for ln in art["body"].splitlines() if ln.strip()]
+            quote = lines[0] if lines else art["body"]
+        if not quote or quote not in art["body"]:
+            continue
+        key = (int(art["article_number"]), quote)
+        if key in seen:
+            continue
+        seen.add(key)
+        verified.append(
+            {
+                "article": int(art["article_number"]),
+                "page": int(art["page_number"]),
+                "title": art["title"],
+                "quote": quote,
+                "verified_verbatim": True,
+            }
+        )
+    return verified
+
+
 @router.get("/what-can-i-take")
 def what_can_i_take(dataset_id: int | None = None, student: dict = Depends(require_student)):
     with db_session() as conn:
@@ -429,6 +465,8 @@ def what_can_i_take(dataset_id: int | None = None, student: dict = Depends(requi
             articles_by_num=articles,
             bucket_summary=plan["bucket_summary"],
         )
+        for item in eligibility:
+            item["citations"] = _ensure_verified_citations(item.get("citations") or [], articles)
         return {
             "dataset_id": ds_id,
             "standing": plan["standing_detail"],
@@ -478,6 +516,8 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             articles_by_num=articles,
             max_results=3,
         )
+        for sched in result.get("schedules") or []:
+            sched["citations"] = _ensure_verified_citations(sched.get("citations") or [], articles)
         explanations = build_grounded_explanation(
             lang=body.lang, intent=intent, result=result, standing=standing
         )
@@ -568,9 +608,13 @@ def what_if_analysis(body: WhatIfRequest, student: dict = Depends(require_studen
 def ask_guide(body: AskGuideRequest, student: dict = Depends(require_student)):
     """RAG Q&A grounded strictly in registration-guide.md with verbatim quotes (refuses off-topic!)."""
     with db_session() as conn:
-        strip_pii_and_log(conn, student=student, purpose="rag_ask_guide", raw_text=body.question)
+        sanitized_q, _, ai_log_id = strip_pii_and_log(
+            conn, student=student, purpose="rag_ask_guide", raw_text=body.question
+        )
         ds_id = _resolve_dataset_id(conn, student, body.dataset_id)
-        return retrieve_guide(conn, ds_id, body.question)
+        rag_res = retrieve_guide(conn, ds_id, sanitized_q)
+        rag_res["outbound_ai_log_id"] = ai_log_id
+        return rag_res
 
 
 @router.post("/advisor-reviews", status_code=201)

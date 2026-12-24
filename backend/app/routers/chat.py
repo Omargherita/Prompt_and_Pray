@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from ..config import settings
 from ..db import db_session, log_audit, utc_now
-from ..security import get_current_user, get_user_from_token, require_student
+from ..security import enforce_student_ownership, get_current_user, get_user_from_token, require_student
 
 router = APIRouter(tags=["chat"])
 
@@ -121,8 +121,7 @@ async def update_consent(session_id: int, body: ConsentUpdateRequest, student: d
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found")
-        if int(sess["student_id"]) != int(student["id"]):
-            raise HTTPException(status_code=403, detail="Forbidden")
+        enforce_student_ownership(student, int(sess["student_id"]), "chat_session_consent", session_id)
         conn.execute(
             "UPDATE chat_sessions SET share_name_consent = ?, share_grades_consent = ? WHERE id = ?",
             (1 if body.share_name_consent else 0, 1 if body.share_grades_consent else 0, session_id),
