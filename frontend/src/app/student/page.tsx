@@ -81,13 +81,41 @@ export default function StudentPage() {
   const [whatIfRes, setWhatIfRes] = useState<{ code: string; name: string; before_status: string; after_status: string; reasons_en: string[]; reasons_ar: string[] }[] | null>(null);
 
   // Advisor chat + consent (OFF by default!) + rating
-  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [chatSessions, setChatSessions] = useState<ChatSession[] | null>(null);
   const [shareName, setShareName] = useState(false);
   const [shareGrades, setShareGrades] = useState(false);
   const [topic, setTopic] = useState("");
-  const [ratingVal, setRatingVal] = useState(5);
-  const [ratingDesc, setRatingDesc] = useState("");
-  const [ratingMsg, setRatingMsg] = useState("");
+  const [ratingDraft, setRatingDraft] = useState<{ id: number; value: number; text: string } | null>(null);
+  const [ratedId, setRatedId] = useState<number | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [syncFailed, setSyncFailed] = useState(false);
+
+  // ChatPanel handles messages. Refresh session status independently of message traffic.
+  useEffect(() => {
+    if (tab !== "advisor" || chatBusy || !user) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function sync() {
+      try {
+        const data = await apiFetch<{ sessions: ChatSession[] }>("/api/chat/my-sessions", { signal });
+        if (!signal.aborted) {
+          setChatSessions(data.sessions);
+          setSyncFailed(false);
+        }
+      } catch {
+        if (!signal.aborted) setSyncFailed(true);
+      } finally {
+        if (!signal.aborted) timer = window.setTimeout(sync, 4000);
+      }
+    }
+    sync();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [tab, chatBusy, user]);
 
   const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
   useEffect(() => {
@@ -97,14 +125,12 @@ export default function StudentPage() {
   }, [confirmedPlan?.id]);
 
   const refreshAll = async () => {
-    const [dsRes, pRes, cRes] = await Promise.all([
+    const [dsRes, pRes] = await Promise.all([
       apiFetch<{ datasets: Dataset[] }>("/api/student/datasets"),
       apiFetch<{ plans: StudyPlan[] }>("/api/student/plans"),
-      apiFetch<{ sessions: ChatSession[] }>("/api/chat/my-sessions"),
     ]);
     setDatasets(dsRes.datasets);
     setPlans(pRes.plans);
-    setChatSessions(cRes.sessions);
 
     const active = pRes.plans.find((p) => p.status === "confirmed");
     if (active) {
@@ -212,8 +238,20 @@ export default function StudentPage() {
     setWhatIfRes(res.newly_blocked_or_changed);
   };
 
-  const startAdvisorChat = async () => {
-    await apiFetch("/api/chat/sessions", {
+  const saveChat = async (action: () => Promise<void>) => {
+    setChatBusy(true);
+    setChatError("");
+    try {
+      await action();
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : (lang === "ar" ? "تعذر الحفظ" : "Could not save changes"));
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const startAdvisorChat = () => saveChat(async () => {
+    const { session } = await apiFetch<{ session: ChatSession }>("/api/chat/sessions", {
       method: "POST",
       body: JSON.stringify({
         topic: topic || (lang === "ar" ? "مراجعة الجدول الدراسي" : "Schedule Review"),
@@ -221,33 +259,40 @@ export default function StudentPage() {
         share_grades_consent: shareGrades,
       }),
     });
-    await refreshAll();
-  };
+    setChatSessions((prev) => [session, ...(prev ?? []).filter((s) => s.id !== session.id)]);
+    setShareName(false);
+    setShareGrades(false);
+    setTopic("");
+  });
 
-  const toggleLiveConsent = async (sessId: number, nextName: boolean, nextGrades: boolean) => {
+  const toggleLiveConsent = (sessId: number, nextName: boolean, nextGrades: boolean) => saveChat(async () => {
     await apiFetch(`/api/chat/sessions/${sessId}/consent`, {
       method: "PATCH",
       body: JSON.stringify({ share_name_consent: nextName, share_grades_consent: nextGrades }),
     });
-    await refreshAll();
-  };
-
-  const submitRating = async (sessionId: number) => {
-    setRatingMsg("");
-    await apiFetch("/api/student/ratings", {
-      method: "POST",
-      body: JSON.stringify({ session_id: sessionId, rating: ratingVal, description: ratingDesc }),
-    });
-    setRatingMsg(lang === "ar" ? "تم إرسال التقييم بنجاح." : "Rating submitted successfully.");
-    await refreshAll();
-  };
+    setChatSessions((prev) => prev && prev.map((s) => s.id === sessId
+      ? { ...s, share_name_consent: nextName, share_grades_consent: nextGrades } : s));
+  });
 
   if (!user) return null;
 
   const st = confirmedPlan?.standing_detail;
   const dataset = datasets.find((d) => d.id === (confirmedPlan?.dataset_id ?? user.active_dataset_id));
-  const activeChat = chatSessions.find((s) => s.status === "waiting" || s.status === "active");
-  const latestCompleted = chatSessions.find((s) => s.status === "completed");
+  const activeChat = chatSessions?.find((s) => s.status === "waiting" || s.status === "active");
+  const latestCompleted = chatSessions?.find((s) => s.status === "completed");
+
+  const rating = ratingDraft && ratingDraft.id === latestCompleted?.id ? ratingDraft : {
+    id: latestCompleted?.id ?? 0,
+    value: latestCompleted?.my_rating ?? 0,
+    text: latestCompleted?.my_rating_description ?? "",
+  };
+  const submitRating = () => saveChat(async () => {
+    await apiFetch("/api/student/ratings", {
+      method: "POST",
+      body: JSON.stringify({ session_id: rating.id, rating: rating.value, description: rating.text }),
+    });
+    setRatedId(rating.id);
+  });
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "schedule", label: t("tabSchedule"), icon: <Calendar className="w-4 h-4" /> },
@@ -908,6 +953,10 @@ export default function StudentPage() {
         {/* TAB: Union Advisor Consent-Gated Live Chat + Rating */}
         {tab === "advisor" && (
           <div className="grid gap-5 lg:grid-cols-2">
+            {chatError && <p role="alert" className="lg:col-span-2 text-[var(--danger)]">{chatError}</p>}
+            {syncFailed && <p role="status" className="lg:col-span-2 text-[var(--warn)]">
+              {lang === "ar" ? "تعذر تحديث الجلسات. نحاول مجددًا." : "Could not refresh sessions. Retrying."}
+            </p>}
             <div className="card p-5 space-y-4">
               <h3 className="text-sm font-bold">{t("tabAdvisor")}</h3>
               <p className="text-xs text-[var(--ink-muted)]">{t("privacyDefault")}</p>
@@ -915,24 +964,24 @@ export default function StudentPage() {
               <div className="space-y-2 text-xs">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
-                    type="checkbox"
+                    type="checkbox" disabled={chatBusy || !chatSessions}
                     checked={activeChat ? Boolean(activeChat.share_name_consent) : shareName}
                     onChange={(e) => {
                       const v = e.target.checked;
-                      setShareName(v);
                       if (activeChat) toggleLiveConsent(activeChat.id, v, Boolean(activeChat.share_grades_consent));
+                      else setShareName(v);
                     }}
                   />
                   <span>{t("shareName")}</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
-                    type="checkbox"
+                    type="checkbox" disabled={chatBusy || !chatSessions}
                     checked={activeChat ? Boolean(activeChat.share_grades_consent) : shareGrades}
                     onChange={(e) => {
                       const v = e.target.checked;
-                      setShareGrades(v);
                       if (activeChat) toggleLiveConsent(activeChat.id, Boolean(activeChat.share_name_consent), v);
+                      else setShareGrades(v);
                     }}
                   />
                   <span>{t("shareGrades")}</span>
@@ -947,14 +996,14 @@ export default function StudentPage() {
                     onChange={(e) => setTopic(e.target.value)}
                     placeholder={lang === "ar" ? "موضوع الجلسة..." : "Session topic..."}
                   />
-                  <button type="button" onClick={startAdvisorChat} className="btn-primary w-full py-2 text-xs font-semibold">
+                  <button type="button" disabled={chatBusy || !chatSessions} onClick={startAdvisorChat} className="btn-primary w-full py-2 text-xs font-semibold">
                     {lang === "ar" ? "طلب محادثة مع المرشد" : "Request Advisor Chat"}
                   </button>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-[var(--info)]">
-                    Session #{activeChat.id} • Status: {activeChat.status}
+                    {lang === "ar" ? "الجلسة" : "Session"} <Bidi>#{activeChat.id}</Bidi> · {lang === "ar" ? (activeChat.status === "waiting" ? "بانتظار المرشد" : "نشطة") : activeChat.status}
                   </div>
                   <ChatPanel sessionId={activeChat.id} sessionStatus={activeChat.status} currentRole="student" />
                 </div>
@@ -977,8 +1026,11 @@ export default function StudentPage() {
                       <button
                         key={n}
                         type="button"
-                        onClick={() => setRatingVal(n)}
-                        className={`text-xl ${n <= ratingVal ? "text-[var(--warn)]" : "text-[var(--border-strong)]"}`}
+                        aria-label={`${n} / 5`}
+                        aria-pressed={rating.value === n}
+                        disabled={chatBusy}
+                        onClick={() => { setRatedId(null); setRatingDraft({ ...rating, value: n }); }}
+                        className={`text-xl ${n <= rating.value ? "text-[var(--warn)]" : "text-[var(--border-strong)]"}`}
                       >
                         ★
                       </button>
@@ -987,18 +1039,20 @@ export default function StudentPage() {
                   <textarea
                     rows={3}
                     className="input-field w-full"
-                    value={ratingDesc}
-                    onChange={(e) => setRatingDesc(e.target.value)}
+                    disabled={chatBusy} value={rating.text}
+                    onChange={(e) => { setRatedId(null); setRatingDraft({ ...rating, text: e.target.value }); }}
                     placeholder={lang === "ar" ? "اكتب تقييمك ووصف تجربتك..." : "Write your feedback/description..."}
                   />
                   <button
                     type="button"
-                    onClick={() => submitRating(latestCompleted.id)}
+                    disabled={chatBusy || !rating.value} onClick={submitRating}
                     className="btn-primary px-4 py-2 text-xs font-semibold"
                   >
                     {t("submitRating")}
                   </button>
-                  {ratingMsg && <p className="text-[var(--ok)] font-medium">{ratingMsg}</p>}
+                  {ratedId === latestCompleted.id && <p role="status" className="text-[var(--ok)] font-medium">
+                    {lang === "ar" ? "تم حفظ التقييم." : "Rating saved."}
+                  </p>}
                 </div>
               )}
             </div>
