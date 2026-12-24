@@ -272,3 +272,64 @@ def test_hu_twocol_parser_keeps_non_77_hu_course_codes_without_dropping():
     assert res["printed_gpa"] == pytest.approx(3.25, abs=0.01)
     assert res["warnings"] and res["warnings_ar"]
     assert all(c["needs_confirmation"] is True for c in res["courses"])
+
+
+def test_scanned_pdf_multipage_ocr_extracts_all_pages_and_warns_on_truncation(monkeypatch):
+    import pymupdf
+    from app import plan_parser
+
+    # Build a 2-page image-only (0 text chars) PDF
+    doc2 = pymupdf.open()
+    for _ in range(2):
+        doc2.new_page(width=400, height=500)
+    pdf2_bytes = doc2.tobytes()
+    doc2.close()
+
+    call_idx = {"n": 0}
+
+    class _FakeMultiPageReader:
+        def readtext(self, crop, detail=1, paragraph=False):
+            call_idx["n"] += 1
+            if call_idx["n"] == 1:
+                return [
+                    ([[10, 40], [110, 40], [110, 60], [10, 60]], "1910011100", 0.96),
+                    ([[200, 40], [230, 40], [230, 60], [200, 60]], "A", 0.96),
+                    ([[260, 40], [330, 40], [330, 60], [260, 60]], "2024-1", 0.95),
+                ]
+            return [
+                ([[10, 40], [110, 40], [110, 60], [10, 60]], "1910011110", 0.97),
+                ([[200, 40], [230, 40], [230, 60], [200, 60]], "B", 0.97),
+                ([[260, 40], [330, 40], [330, 60], [260, 60]], "2024-2", 0.96),
+                ([[50, 200], [250, 200], [250, 220], [50, 220]], "GPA 3.50 Hours 60", 0.95),
+            ]
+
+    monkeypatch.setattr(plan_parser, "_get_easyocr_reader", lambda: _FakeMultiPageReader())
+    catalog = [
+        {"code": "1910011100", "name": "Intro", "credits": 3, "category": "required"},
+        {"code": "1910011110", "name": "OOP 1", "credits": 3, "category": "required"},
+    ]
+    res2 = plan_parser.parse_study_plan_file(file_bytes=pdf2_bytes, detected_type="pdf", courses_catalog=catalog)
+    assert call_idx["n"] == 2
+    assert {c["catalog_code"] for c in res2["courses"]} == {"1910011100", "1910011110"}
+    assert res2["printed_gpa"] == pytest.approx(3.50, abs=0.01)
+    assert res2["printed_hours"] == 60
+
+    # Build a 14-page image-only PDF -> must cap at MAX_SCANNED_OCR_PAGES (12) and emit bilingual warning
+    doc14 = pymupdf.open()
+    for _ in range(14):
+        doc14.new_page(width=300, height=400)
+    pdf14_bytes = doc14.tobytes()
+    doc14.close()
+
+    pages_seen = {"n": 0}
+
+    class _CountingReader:
+        def readtext(self, crop, detail=1, paragraph=False):
+            pages_seen["n"] += 1
+            return []
+
+    monkeypatch.setattr(plan_parser, "_get_easyocr_reader", lambda: _CountingReader())
+    res14 = plan_parser.parse_study_plan_file(file_bytes=pdf14_bytes, detected_type="pdf", courses_catalog=catalog)
+    assert pages_seen["n"] == plan_parser.MAX_SCANNED_OCR_PAGES == 12
+    assert any("14 pages" in w and "12 pages" in w for w in res14["warnings"])
+    assert any(_has_arabic(w) and "14" in w and "12" in w for w in res14["warnings_ar"])
