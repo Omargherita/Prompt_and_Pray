@@ -55,5 +55,10 @@ def enrich_validation_error(
     out["error"] = err_en
     out["error_en"] = err_en
     out["error_ar"] = err_ar
-    out.setdefault("code", "upload_validation_failed")
+    default_code = (
+        "unsupported_university_plan"
+        if out.get("detected_slot") == "non_hu_university"
+        else "upload_validation_failed"
+    )
+    out.setdefault("code", default_code)
     return out
