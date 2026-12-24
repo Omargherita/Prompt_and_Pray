@@ -280,8 +280,11 @@ def invoke_configured_ai_text(
             proc = subprocess.run(
                 cmd,
                 shell=False,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=60,
                 check=False,
             )
@@ -470,8 +473,11 @@ def fetch_available_ai_models(
                 proc = subprocess.run(
                     cmd,
                     shell=False,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=10,
                     check=False,
                 )

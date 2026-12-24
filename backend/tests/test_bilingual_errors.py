@@ -848,7 +848,15 @@ def test_agy_live_model_probe_and_cli_flags(client: TestClient, monkeypatch):
     recorded_calls: list[dict] = []
 
     def _fake_run(cmd, **kwargs):
-        recorded_calls.append({"cmd": list(cmd), "timeout": kwargs.get("timeout")})
+        recorded_calls.append(
+            {
+                "cmd": list(cmd),
+                "timeout": kwargs.get("timeout"),
+                "stdin": kwargs.get("stdin"),
+                "encoding": kwargs.get("encoding"),
+                "errors": kwargs.get("errors"),
+            }
+        )
         if cmd[1:] == ["models"]:
             return types.SimpleNamespace(
                 returncode=0,
@@ -871,6 +879,10 @@ def test_agy_live_model_probe_and_cli_flags(client: TestClient, monkeypatch):
         assert "default" in model_ids
         assert "gemini-helium-medium" in model_ids
         assert "gemini-4-hydrogen-high" in model_ids
+        probe_call = recorded_calls[-1]
+        assert probe_call["stdin"] == gw.subprocess.DEVNULL
+        assert probe_call["encoding"] == "utf-8"
+        assert probe_call["errors"] == "replace"
 
         # 2) Invoke agy with non-default model -> passes --output-format text --disable-slash-commands --model <m> & timeout=60
         save_ai_settings(conn, mode="cli_agent", cli_binary="agy", model="gemini-helium-medium")
@@ -879,6 +891,9 @@ def test_agy_live_model_probe_and_cli_flags(client: TestClient, monkeypatch):
         assert out1["text"] == "OK from agy"
         call1 = recorded_calls[-1]
         assert call1["timeout"] == 60
+        assert call1["stdin"] == gw.subprocess.DEVNULL
+        assert call1["encoding"] == "utf-8"
+        assert call1["errors"] == "replace"
         assert "--output-format" in call1["cmd"]
         assert "text" in call1["cmd"]
         assert "--disable-slash-commands" in call1["cmd"]
