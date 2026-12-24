@@ -32,7 +32,14 @@ A **3-tier, bilingual Arabic/English (`RTL`/`LTR`)** Smart Registration Advisor 
 
 ---
 
-## Demo Accounts (Seeded Automatically)
+## Demo Accounts (Explicit Opt-In)
+
+Seeded accounts contain intentionally public demo passwords and are disabled by
+default. On a trusted local/demo host only, set `ENABLE_DEMO_ACCOUNTS=true` in
+the backend `.env`, and `NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS=true` in
+`frontend/.env.local`, before starting the backend and frontend. Production
+deployments should leave both flags false and provision real users through the
+registration/admin workflow.
 
 | Role | Email | Password | Profile |
 |---|---|---|---|
