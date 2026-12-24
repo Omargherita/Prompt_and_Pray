@@ -259,3 +259,42 @@ def test_student_and_rag_bilingual_errors(client: TestClient):
     fixed, warns = term_code_ocr_fix("1910O11100")
     assert fixed == "1910011100"
     assert warns and any("\u0600" <= ch <= "\u06FF" for ch in warns[0])
+
+
+def test_plan_upload_and_retrieval_expose_questions_ar_and_warnings_ar(client: TestClient):
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # Existing seeded plan (legacy list JSON) still exposes questions_ar and warnings_ar lists
+    plans_before = client.get("/api/student/plans", headers=sara).json()["plans"]
+    assert len(plans_before) >= 1
+    for p in plans_before:
+        assert isinstance(p["questions"], list)
+        assert isinstance(p["questions_ar"], list)
+        assert isinstance(p["warnings"], list)
+        assert isinstance(p["warnings_ar"], list)
+
+    # Upload real study plan PDF and verify upload response + subsequent GET /plans expose questions_ar & warnings_ar
+    pdf_path = REPO_ROOT / "requirements and resources" / "resources" / "plans" / "s1001-plan.pdf"
+    if pdf_path.exists():
+        with pdf_path.open("rb") as f:
+            r_up = client.post(
+                "/api/student/plans/upload",
+                files={"file": ("s1001-plan.pdf", f, "application/pdf")},
+                headers=sara,
+            )
+        assert r_up.status_code == 200, r_up.text
+        up_plan = r_up.json()["plan"]
+        assert isinstance(up_plan["questions"], list)
+        assert isinstance(up_plan["questions_en"], list)
+        assert isinstance(up_plan["questions_ar"], list)
+        assert isinstance(up_plan["warnings"], list)
+        assert isinstance(up_plan["warnings_en"], list)
+        assert isinstance(up_plan["warnings_ar"], list)
+        assert up_plan["questions"] == up_plan["questions_en"]
+        assert up_plan["warnings"] == up_plan["warnings_en"]
+
+        # Verify persisted retrieval matches upload payload
+        fetched = next(p for p in client.get("/api/student/plans", headers=sara).json()["plans"] if p["id"] == up_plan["id"])
+        assert fetched["questions_ar"] == up_plan["questions_ar"]
+        assert fetched["warnings_ar"] == up_plan["warnings_ar"]
+
