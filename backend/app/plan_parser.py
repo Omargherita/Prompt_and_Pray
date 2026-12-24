@@ -798,8 +798,16 @@ def _preprocess_noisy_scan(img_bgr: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR)
 
 
+MAX_SCANNED_OCR_PAGES = 12
+
+
 def _extract_image_with_local_ocr(
-    img_bytes: bytes, catalog_by_code: dict[str, dict[str, Any]]
+    img_bytes: bytes,
+    catalog_by_code: dict[str, dict[str, Any]],
+    *,
+    mask_header: bool = True,
+    crop_top_ratio: float = 0.165,
+    crop_bottom_ratio: float = 0.68,
 ) -> dict[str, Any]:
     """Local offline OCR pipeline using OpenCV header PII masking + EasyOCR (NO cloud, NO Ollama)."""
     arr = np.frombuffer(img_bytes, np.uint8)
@@ -808,7 +816,7 @@ def _extract_image_with_local_ocr(
         raise ValueError("تعذّرت قراءة ملف الصورة المرفوع. يُرجى رفع صورة PNG أو JPEG صالحة. | Unable to decode uploaded image.")
 
     # Step 1: MANDATORY local header redaction BEFORE any OCR/AI sees the image
-    masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=0.175)
+    masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=0.175) if mask_header else img_bgr.copy()
     # Step 2: Denoise the table region (below header mask)
     clean_bgr = _preprocess_noisy_scan(masked_bgr)
 
@@ -843,7 +851,9 @@ def _extract_image_with_local_ocr(
     # Run EasyOCR on masked, denoised image (only Latin/ASCII table values: code, credits, grade, term)
     # Crop slightly to speed up on CPU while keeping entire table + bottom GPA footer
     h, w = clean_bgr.shape[:2]
-    crop = clean_bgr[int(h * 0.165) : int(h * 0.68), :]
+    y_start = max(0, int(h * crop_top_ratio))
+    y_end = min(h, int(h * crop_bottom_ratio))
+    crop = clean_bgr[y_start:y_end, :] if y_end > y_start else clean_bgr
     ocr_items = reader.readtext(crop, detail=1, paragraph=False)
 
     # Check injection patterns in extracted text
@@ -962,6 +972,79 @@ def _extract_image_with_local_ocr(
     }
 
 
+def _extract_scanned_pdf_multipage_ocr(
+    file_bytes: bytes,
+    catalog_by_code: dict[str, dict[str, Any]],
+    max_pages: int = MAX_SCANNED_OCR_PAGES,
+) -> dict[str, Any]:
+    """Render and OCR all pages of an image-only scanned PDF up to max_pages (header PII masked on page 1)."""
+    doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+    total_pages = doc.page_count
+    pages_to_scan = min(total_pages, max_pages)
+
+    all_courses: list[dict[str, Any]] = []
+    questions: list[str] = []
+    questions_ar: list[str] = []
+    warnings: list[str] = []
+    warnings_ar: list[str] = []
+    injection_flags: list[str] = []
+    printed_gpa: float | None = None
+    printed_hours: int | None = None
+    masked_bgr = None
+    parser_method = "local_opencv_header_mask_plus_easyocr"
+
+    for p_idx in range(pages_to_scan):
+        pix = doc[p_idx].get_pixmap(dpi=200)
+        png_bytes = pix.tobytes("png")
+        page_res = _extract_image_with_local_ocr(
+            png_bytes,
+            catalog_by_code,
+            mask_header=(p_idx == 0),
+            crop_top_ratio=0.165 if p_idx == 0 else 0.0,
+            crop_bottom_ratio=0.98,
+        )
+        if p_idx == 0:
+            masked_bgr = page_res["masked_bgr"]
+            parser_method = page_res["parser_method"]
+        all_courses.extend(page_res["courses"])
+        questions.extend(page_res["questions"])
+        questions_ar.extend(page_res.get("questions_ar") or [])
+        warnings.extend(page_res["warnings"])
+        warnings_ar.extend(page_res.get("warnings_ar") or [])
+        injection_flags.extend(page_res["injection_flags"])
+        if page_res["printed_gpa"] is not None:
+            printed_gpa = page_res["printed_gpa"]
+        if page_res["printed_hours"] is not None:
+            printed_hours = page_res["printed_hours"]
+        if parser_method == "local_ocr_unavailable":
+            break
+
+    doc.close()
+
+    if total_pages > max_pages:
+        warnings.append(
+            f"Scanned PDF has {total_pages} pages; OCR processed the first {max_pages} pages only. Please review any remaining pages manually."
+        )
+        warnings_ar.append(
+            f"يحتوي ملف الـ PDF المصوّر على {total_pages} صفحة؛ تم مسح أول {max_pages} صفحة فقط بالـ OCR. يُرجى مراجعة الصفحات المتبقية يدوياً."
+        )
+
+    return {
+        "parser_method": parser_method,
+        "printed_gpa": printed_gpa,
+        "printed_hours": printed_hours,
+        "plan_total_hours": 132,
+        "bucket_summary": {},
+        "courses": all_courses,
+        "questions": list(dict.fromkeys(questions)),
+        "questions_ar": list(dict.fromkeys(questions_ar)),
+        "warnings": list(dict.fromkeys(warnings)),
+        "warnings_ar": list(dict.fromkeys(warnings_ar)),
+        "injection_flags": list(dict.fromkeys(injection_flags)),
+        "masked_bgr": masked_bgr,
+    }
+
+
 def parse_study_plan_file(
     *,
     file_bytes: bytes,
@@ -988,11 +1071,7 @@ def parse_study_plan_file(
         res_twocol = _extract_report_sample_pdf(file_bytes, catalog_by_code)
         if len(res_twocol["courses"]) >= 1:
             return res_twocol
-        # Scanned PDF fallback: render page 1 and run local OCR
-        doc = pymupdf.open(stream=file_bytes, filetype="pdf")
-        pix = doc[0].get_pixmap(dpi=200)
-        png_bytes = pix.tobytes("png")
-        doc.close()
-        return _extract_image_with_local_ocr(png_bytes, catalog_by_code)
+        # Scanned PDF fallback: render & OCR all pages up to MAX_SCANNED_OCR_PAGES
+        return _extract_scanned_pdf_multipage_ocr(file_bytes, catalog_by_code)
 
     return _extract_image_with_local_ocr(file_bytes, catalog_by_code)
