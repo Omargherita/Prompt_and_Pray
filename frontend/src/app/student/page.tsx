@@ -52,6 +52,7 @@ export default function StudentPage() {
 
   const [prompt, setPrompt] = useState("");
   const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
+  const scheduleLocked = uploading || Boolean(pendingPlan) || !confirmedPlan;
   const dataset = datasets.find((d) => d.id === confirmedPlan?.dataset_id);
   const summer = dataset?.semester_type === "summer";
   const scheduleChips = (
@@ -95,6 +96,7 @@ export default function StudentPage() {
     },
   ]);
   const appendPromptChip = (snippet: string) => {
+    if (scheduleLocked || schedLoading) return;
     setPrompt((prev) => {
       const trimmed = prev.trim();
       if (!trimmed) return snippet;
@@ -268,6 +270,22 @@ export default function StudentPage() {
 
   const runBuildSchedule = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (scheduleLocked) {
+      setSchedErr(
+        uploading
+          ? ar
+            ? "جاري معالجة الخطة الدراسية..."
+            : "Processing your study plan..."
+          : pendingPlan
+            ? ar
+              ? "يرجى مراجعة وتأكيد الخطة الدراسية أولًا قبل استخدام مساعد الجدول."
+              : "Please review and confirm your study plan before using the schedule builder."
+            : ar
+              ? "ارفع خطتك وأكّد المواد أولًا."
+              : "Upload and confirm a study plan first.",
+      );
+      return;
+    }
     const message = prompt.trim();
     if (!message || schedLoading) return;
     setSchedErr("");
@@ -506,8 +524,7 @@ export default function StudentPage() {
       </label>
     </div>
   );
-  const needsPlan =
-    !confirmedPlan && ["schedule", "eligible", "whatif"].includes(tab);
+  const needsPlan = !confirmedPlan && ["eligible", "whatif"].includes(tab);
   return (
     <Desk
       user={user}
@@ -870,7 +887,7 @@ export default function StudentPage() {
           ))}
         </>
       )}
-      {tab === "schedule" && !needsPlan && (
+      {tab === "schedule" && (
         <article className="stack schedule-chat">
           <div className="row">
             <h2>{t("tabSchedule")}</h2>
@@ -888,6 +905,32 @@ export default function StudentPage() {
               </button>
             )}
           </div>
+          {scheduleLocked && (
+            <div className="stack">
+              <p role="status">
+                {uploading
+                  ? ar
+                    ? "جاري معالجة الخطة الدراسية..."
+                    : "Processing your study plan..."
+                  : pendingPlan
+                    ? ar
+                      ? "خُطتك الدراسية بانتظار المراجعة والتأكيد قبل طلب الجدول."
+                      : "Your study plan is awaiting review and confirmation before requesting a schedule."
+                    : ar
+                      ? "ارفع خطتك الدراسية وأكّد المواد أولًا قبل طلب الجدول."
+                      : "Upload and confirm your study plan first before requesting a schedule."}
+              </p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setTab("plan")}
+                >
+                  {t("tabPlan")}
+                </button>
+              </div>
+            </div>
+          )}
           <div
             ref={schedFeedRef}
             className="feed schedule-feed"
@@ -1008,7 +1051,7 @@ export default function StudentPage() {
               <textarea
                 rows={2}
                 required
-                disabled={schedLoading}
+                disabled={schedLoading || scheduleLocked}
                 aria-label={ar ? "طلب الجدول" : "Schedule request"}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -1019,20 +1062,28 @@ export default function StudentPage() {
                   }
                 }}
                 placeholder={
-                  schedTurns.length
+                  uploading
                     ? ar
-                      ? "اطلب تعديلاً (مثلاً: خفف الساعات أو غير يوم الإجازة)..."
-                      : "Ask for a change (e.g., fewer credits or a different day off)..."
-                    : ar
-                      ? "اكتب تفضيلاتك للجدول أو اختر من الاقتراحات بالأسفل..."
-                      : "Describe your schedule preferences, or tap a suggestion below..."
+                      ? "جاري معالجة الخطة الدراسية..."
+                      : "Processing your study plan..."
+                    : scheduleLocked
+                      ? ar
+                        ? "أكّد خطتك الدراسية أولًا لتفعيل المحادثة."
+                        : "Confirm your study plan first to enable chat."
+                      : schedTurns.length
+                        ? ar
+                          ? "اطلب تعديلاً (مثلاً: خفف الساعات أو غير يوم الإجازة)..."
+                          : "Ask for a change (e.g., fewer credits or a different day off)..."
+                        : ar
+                          ? "اكتب تفضيلاتك للجدول أو اختر من الاقتراحات بالأسفل..."
+                          : "Describe your schedule preferences, or tap a suggestion below..."
                 }
                 dir="auto"
               />
               <button
                 className="primary"
                 aria-label={t("buildScheduleBtn")}
-                disabled={schedLoading || !prompt.trim()}
+                disabled={schedLoading || scheduleLocked || !prompt.trim()}
               >
                 <ArrowUp aria-hidden="true" />
               </button>
@@ -1046,7 +1097,7 @@ export default function StudentPage() {
                 <button
                   key={chip.label}
                   type="button"
-                  disabled={schedLoading}
+                  disabled={schedLoading || scheduleLocked}
                   onClick={() => appendPromptChip(chip.text)}
                 >
                   + {chip.label}
