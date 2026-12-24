@@ -54,6 +54,11 @@ export default function StudentPage() {
   const [prompt, setPrompt] = useState(
     "بدي أسجل 15 ساعة هالفصل، وما بدي محاضرات الساعة 8، والخميس فاضي إذا بتقدر"
   );
+  const [optCredits, setOptCredits] = useState("15");
+  const [optNo8, setOptNo8] = useState(true);
+  const [optThuFree, setOptThuFree] = useState(true);
+  const [gpaScale, setGpaScale] = useState<"northfield_4_0" | "jordan_4_0">("northfield_4_0");
+  const [liveVerify, setLiveVerify] = useState<StudyPlan["gpa_verification"] | null>(null);
   const [schedResult, setSchedResult] = useState<BuildScheduleResponse | null>(null);
   const [schedRankIdx, setSchedRankIdx] = useState(0);
   const [schedLoading, setSchedLoading] = useState(false);
@@ -337,21 +342,87 @@ export default function StudentPage() {
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-xs">
+                <label className="flex items-center gap-1.5">
+                  <span className="font-medium text-[var(--ink-secondary)]">
+                    {lang === "ar" ? "الساعات:" : "Credits:"}
+                  </span>
+                  <select
+                    className="input-field py-1 px-2 text-xs"
+                    value={optCredits}
+                    onChange={(e) => {
+                      const cr = e.target.value;
+                      setOptCredits(cr);
+                      const parts = [
+                        lang === "ar" ? `بدي أسجل ${cr} ساعة هالفصل` : `I want ${cr} credit hours`,
+                      ];
+                      if (optNo8) parts.push(lang === "ar" ? "وما بدي محاضرات الساعة 8" : "no 8 o'clock lectures");
+                      if (optThuFree) parts.push(lang === "ar" ? "والخميس فاضي إذا بتقدر" : "and Thursday free if you can");
+                      setPrompt(parts.join("، "));
+                    }}
+                  >
+                    <option value="12">12</option>
+                    <option value="15">15</option>
+                    <option value="18">18</option>
+                    <option value="21">21</option>
+                  </select>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={optNo8}
+                    onChange={(e) => {
+                      const v = e.target.checked;
+                      setOptNo8(v);
+                      const parts = [
+                        lang === "ar" ? `بدي أسجل ${optCredits} ساعة هالفصل` : `I want ${optCredits} credit hours`,
+                      ];
+                      if (v) parts.push(lang === "ar" ? "وما بدي محاضرات الساعة 8" : "no 8 o'clock lectures");
+                      if (optThuFree) parts.push(lang === "ar" ? "والخميس فاضي إذا بتقدر" : "and Thursday free if you can");
+                      setPrompt(parts.join("، "));
+                    }}
+                  />
+                  <span>{lang === "ar" ? "ما بدي محاضرات الساعة 8" : "No 8 AM lectures"}</span>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={optThuFree}
+                    onChange={(e) => {
+                      const v = e.target.checked;
+                      setOptThuFree(v);
+                      const parts = [
+                        lang === "ar" ? `بدي أسجل ${optCredits} ساعة هالفصل` : `I want ${optCredits} credit hours`,
+                      ];
+                      if (optNo8) parts.push(lang === "ar" ? "وما بدي محاضرات الساعة 8" : "no 8 o'clock lectures");
+                      if (v) parts.push(lang === "ar" ? "والخميس فاضي إذا بتقدر" : "and Thursday free if you can");
+                      setPrompt(parts.join("، "));
+                    }}
+                  />
+                  <span>{lang === "ar" ? "الخميس فاضي إذا بتقدر" : "Thursday free if possible"}</span>
+                </label>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                   <button
                     type="button"
                     className="btn-secondary px-2 py-1"
-                    onClick={() => setPrompt("بدي أسجل 15 ساعة هالفصل، وما بدي محاضرات الساعة 8، والخميس فاضي إذا بتقدر")}
+                    onClick={() => {
+                      setOptCredits("12");
+                      setPrompt(lang === "ar" ? "أعطني خيار أخف بـ 12 ساعة وبدون محاضرات الساعة 8" : "Give me a lighter 12-credit option with no 8 AM lectures");
+                    }}
                   >
-                    {lang === "ar" ? "مثال سارة (عربي)" : "Sara Example (AR)"}
+                    {lang === "ar" ? "أعطني خيار أخف" : "Lighter Option"}
                   </button>
                   <button
                     type="button"
                     className="btn-secondary px-2 py-1"
-                    onClick={() => setPrompt("I want 12 credit hours, no 8 o'clock lectures, and Thursday free if you can")}
+                    onClick={() => setTab("plan")}
                   >
-                    English Example
+                    {lang === "ar" ? "فحص فرق المعدل" : "Verify GPA"}
                   </button>
                   <button
                     type="button"
@@ -631,6 +702,71 @@ export default function StudentPage() {
                 </div>
               </div>
             )}
+
+            {confirmedPlan && (() => {
+              const v = liveVerify || confirmedPlan.gpa_verification;
+              if (!v) return null;
+              const isAlert = v.status === "suspected_tampering_or_ocr_error";
+              return (
+                <div className={`card p-5 space-y-3 border ${isAlert ? "border-[var(--danger-border)] bg-[var(--danger-soft)]/40" : "border-[var(--ok-border)] bg-[var(--ok-soft)]/30"}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-bold">
+                      {lang === "ar" ? "محرك التحقق الحتمي من المعدل (Anti-Tampering)" : "Anti-Tampering GPA Verifier"}
+                    </div>
+                    <select
+                      className="input-field py-1 px-2 text-xs"
+                      value={gpaScale}
+                      onChange={async (e) => {
+                        const s = e.target.value as "northfield_4_0" | "jordan_4_0";
+                        setGpaScale(s);
+                        const res = await apiFetch<NonNullable<StudyPlan["gpa_verification"]>>(
+                          `/api/student/plans/${confirmedPlan.id}/verify-gpa?scale=${s}`
+                        );
+                        setLiveVerify(res);
+                      }}
+                    >
+                      <option value="northfield_4_0">Northfield Art. 15 (A=4.0, A-=3.7)</option>
+                      <option value="jordan_4_0">Jordan Quarter-Step (A+=4.0, A=3.75, A-=3.5)</option>
+                    </select>
+                  </div>
+                  <p className={`text-xs font-semibold ${isAlert ? "text-[var(--danger)]" : "text-[var(--ok)]"}`}>
+                    {lang === "ar" ? v.summary_ar : v.summary_en}
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">{lang === "ar" ? "المطبوع" : "Printed GPA"}</div>
+                      <div className="font-bold"><Bidi>{v.comparison.printed_gpa ?? "—"}</Bidi></div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">{lang === "ar" ? "المحسوب حتمياً" : "Computed GPA"}</div>
+                      <div className="font-bold"><Bidi>{v.comparison.computed_gpa.toFixed(2)}</Bidi></div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">{lang === "ar" ? "الفرق (Δ)" : "GPA Delta (Δ)"}</div>
+                      <div className="font-bold"><Bidi>{v.comparison.gpa_delta ?? "0.00"}</Bidi></div>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">{lang === "ar" ? "مقارنة السلمين" : "Dual Scale"}</div>
+                      <div className="font-bold text-[11px]">
+                        <Bidi>{`${v.dual_scale_comparison.northfield_4_0.toFixed(2)} / ${v.dual_scale_comparison.jordan_4_0.toFixed(2)}`}</Bidi>
+                      </div>
+                    </div>
+                  </div>
+                  {v.excluded_breakdown.length > 0 && (
+                    <div className="text-[11px] space-y-1">
+                      <div className="font-semibold text-[var(--ink-secondary)]">
+                        {lang === "ar" ? "المواد المستبعدة من المعدل / الاستدراكي 99:" : "Excluded from GPA / Remedial 99:"}
+                      </div>
+                      {v.excluded_breakdown.slice(0, 6).map((ex, i) => (
+                        <div key={i} className="text-[var(--ink-muted)]">
+                          • <Bidi className="font-semibold">{ex.code}</Bidi> ({ex.grade}, {ex.credits} cr) — {lang === "ar" ? ex.reason_ar : ex.reason_en}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {confirmedPlan && (
               <div className="card p-5 space-y-3">

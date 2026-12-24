@@ -2,19 +2,99 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
+import time
+import uuid
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Depends, HTTPException, Request, Response, status
 
 from .config import settings
-from .db import db_session, log_audit
+from .db import db_session, log_audit, utc_now
 
 SCRYPT_N = 16384
 SCRYPT_R = 8
 SCRYPT_P = 1
+
+# A07: Sliding-window login rate limiter (max 8 failed attempts / 60s per key)
+_FAILED_LOGINS: dict[str, list[float]] = defaultdict(list)
+RATE_LIMIT_MAX_FAILS = 8
+RATE_LIMIT_WINDOW_SEC = 60.0
+
+# A09: Keys that must NEVER be written into audit logs
+_SENSITIVE_LOG_KEYS = {
+    "password", "password_hash", "token", "access_token", "api_key",
+    "secret", "jwt_secret", "full_name", "university_id", "email", "student_name",
+}
+
+
+def sanitize_log_detail(detail: dict[str, Any] | None) -> dict[str, Any]:
+    """A09: Strip PII / secrets from security audit log payloads."""
+    if not detail:
+        return {}
+    clean: dict[str, Any] = {}
+    for k, v in detail.items():
+        if k.lower() in _SENSITIVE_LOG_KEYS:
+            clean[k] = "[REDACTED]"
+        elif isinstance(v, dict):
+            clean[k] = sanitize_log_detail(v)
+        else:
+            clean[k] = v
+    return clean
+
+
+def check_login_rate_limit(key: str) -> None:
+    """A07: Block brute-force login attempts with 429 Too Many Requests."""
+    now = time.time()
+    recent = [ts for ts in _FAILED_LOGINS.get(key, []) if now - ts < RATE_LIMIT_WINDOW_SEC]
+    _FAILED_LOGINS[key] = recent
+    if len(recent) >= RATE_LIMIT_MAX_FAILS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please wait 60 seconds and try again.",
+        )
+
+
+def record_login_failure(key: str) -> None:
+    _FAILED_LOGINS[key].append(time.time())
+
+
+def clear_login_failures(key: str) -> None:
+    _FAILED_LOGINS.pop(key, None)
+
+
+# A04: Fernet (AES-128-CBC + HMAC-SHA256 authenticated encryption) for sensitive values at rest
+def _get_fernet() -> Fernet:
+    env_key = os.getenv("APP_ENCRYPTION_KEY", "").strip()
+    if env_key:
+        return Fernet(env_key.encode("utf-8"))
+    key_file = settings.DB_PATH.parent / ".enc_key"
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    if key_file.exists():
+        return Fernet(key_file.read_bytes().strip())
+    key = Fernet.generate_key()
+    key_file.write_bytes(key)
+    return Fernet(key)
+
+
+def encrypt_secret(plaintext: str) -> str:
+    if not plaintext:
+        return ""
+    return _get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    if not ciphertext:
+        return ""
+    try:
+        return _get_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidToken:
+        return ""
 
 
 def hash_password(password: str) -> str:
@@ -47,26 +127,53 @@ def create_access_token(user_id: int, role: str, email: str) -> str:
         "sub": str(user_id),
         "role": role,
         "email": email,
+        "jti": uuid.uuid4().hex,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.JWT_EXPIRE_MINUTES)).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.JWT_ALGORITHM)
 
 
+def revoke_token(token: str) -> None:
+    """A07: Revoke JWT immediately on logout."""
+    try:
+        payload = jwt.decode(
+            token, settings.jwt_secret, algorithms=[settings.JWT_ALGORITHM], options={"verify_exp": False}
+        )
+        jti = payload.get("jti")
+        exp = int(payload.get("exp") or (time.time() + 3600))
+        if jti:
+            with db_session() as conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO revoked_tokens (jti, expires_at, created_at) VALUES (?, ?, ?)",
+                    (jti, exp, utc_now()),
+                )
+    except Exception:
+        pass
+
+
 def decode_access_token(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(token, settings.jwt_secret, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.JWT_ALGORITHM])
     except jwt.PyJWTError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired session") from exc
+    jti = payload.get("jti")
+    if jti:
+        with db_session() as conn:
+            rev = conn.execute("SELECT jti FROM revoked_tokens WHERE jti = ?", (jti,)).fetchone()
+        if rev:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been revoked (logged out)")
+    return payload
 
 
 def set_session_cookie(response: Response, token: str) -> None:
+    secure_flag = os.getenv("COOKIE_SECURE", "false").strip().lower() == "true"
     response.set_cookie(
         key=settings.COOKIE_NAME,
         value=token,
         httponly=True,
         samesite="lax",
-        secure=False,  # local HTTP dev; set True behind HTTPS in production
+        secure=secure_flag,
         max_age=settings.JWT_EXPIRE_MINUTES * 60,
         path="/",
     )

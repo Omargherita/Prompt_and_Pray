@@ -5,7 +5,7 @@ import re
 import sqlite3
 from typing import Any
 
-from .arabic import detect_prompt_injection, normalize_arabic, normalize_digits
+from .arabic import detect_prompt_injection, detect_style_and_dialect, normalize_arabic, normalize_digits
 from .config import settings
 from .db import utc_now
 
@@ -231,6 +231,7 @@ def parse_student_request_local(
         "ai_mode": settings.AI_MODE,
         "outbound_ai_log_id": ai_log_id,
         "sanitized_text": sanitized_text,
+        "detected_style": detect_style_and_dialect(sanitized_text),
         "conditions": conditions,
         "preferences": preferences,
         "understood_items": understood_items,
@@ -255,15 +256,19 @@ def build_grounded_explanation(
     result: dict[str, Any],
     standing: dict[str, Any],
 ) -> dict[str, str]:
-    """Generate concise, strictly grounded bilingual explanation from deterministic outputs only."""
+    """Generate concise, strictly grounded bilingual explanation adapting to student's dialect/style."""
     schedules = result.get("schedules") or []
     notices_ar = result.get("notices_ar") or []
     notices_en = result.get("notices_en") or []
+    style = intent.get("detected_style", "arabic_formal")
 
     if not schedules:
+        if style == "jordanian_casual":
+            ar = "ما زبط نلاقي جدول بدون تعارض يغطي كل شروطك ضمن القواعد R1–R9. " + " ".join(notices_ar)
+        else:
+            ar = "لم يتم العثور على جدول خالٍ من التعارض يطابق الشروط ضمن القواعد R1–R9. " + " ".join(notices_ar)
         en = "No conflict-free schedule satisfies all requested conditions under rules R1–R9. " + " ".join(notices_en)
-        ar = "لم يتم العثور على جدول خالٍ من التعارض يطابق الشروط ضمن القواعد R1–R9. " + " ".join(notices_ar)
-        return {"en": en.strip(), "ar": ar.strip()}
+        return {"en": en.strip(), "ar": ar.strip(), "style": style}
 
     top = schedules[0]
     en_parts = [
@@ -271,11 +276,18 @@ def build_grounded_explanation(
         f"{standing['completed_hours']} completed hrs, {'probation' if standing['on_probation'] else 'good standing'}). "
         f"Best option has {top['total_credits']} credits and {top['hard_courses_count']}/{top['max_hard_courses']} hard courses."
     ]
-    ar_parts = [
-        f"تم اقتراح {len(schedules)} جدول/جداول خالية من التعارض (المعدل {standing['gpa']}، "
-        f"الساعات المنجزة {standing['completed_hours']}، {'إنذار أكاديمي' if standing['on_probation'] else 'وضع أكاديمي منتظم'}). "
-        f"أفضل خيار يتضمن {top['total_credits']} ساعة و{top['hard_courses_count']}/{top['max_hard_courses']} مواد صعبة."
-    ]
+    if style == "jordanian_casual":
+        ar_parts = [
+            f"جهّزتلك {len(schedules)} خيارات بدون أي تعارض (معدلك {standing['gpa']}، "
+            f"ومنِجز {standing['completed_hours']} ساعة، {'وضع إنذار أكاديمي' if standing['on_probation'] else 'وضعك منتظم'}). "
+            f"أحسن خيار طلع {top['total_credits']} ساعة وفيه {top['hard_courses_count']}/{top['max_hard_courses']} مواد صعبة."
+        ]
+    else:
+        ar_parts = [
+            f"تم اقتراح {len(schedules)} جدول/جداول خالية من التعارض (المعدل {standing['gpa']}، "
+            f"الساعات المنجزة {standing['completed_hours']}، {'إنذار أكاديمي' if standing['on_probation'] else 'وضع أكاديمي منتظم'}). "
+            f"أفضل خيار يتضمن {top['total_credits']} ساعة و{top['hard_courses_count']}/{top['max_hard_courses']} مواد صعبة."
+        ]
     if intent.get("injection_flags"):
         en_parts.append(intent["injection_notice_en"])
         ar_parts.append(intent["injection_notice_ar"])
@@ -284,7 +296,11 @@ def build_grounded_explanation(
         ar_parts.extend(notices_ar)
     if top.get("preferences_unsatisfied"):
         en_parts.append("Note: " + " ".join(top["preferences_unsatisfied"]))
-        ar_parts.append("ملاحظة حول التفضيلات: " + " ".join(top["preferences_unsatisfied"]))
+        ar_parts.append(("تنبيه عالسريع: " if style == "jordanian_casual" else "ملاحظة حول التفضيلات: ") + " ".join(top["preferences_unsatisfied"]))
     en_parts.append("Advisory only — the system never registers you automatically (Art. 19).")
-    ar_parts.append("هذا الاقتراح استشاري فقط ولا يُعد تسجيلاً نهائياً (المادة 19).")
-    return {"en": " ".join(en_parts), "ar": " ".join(ar_parts)}
+    ar_parts.append(
+        "هاد اقتراح استشاري فقط — التسجيل النهائي بكون من خلالك (المادة 19)."
+        if style == "jordanian_casual"
+        else "هذا الاقتراح استشاري فقط ولا يُعد تسجيلاً نهائياً (المادة 19)."
+    )
+    return {"en": " ".join(en_parts), "ar": " ".join(ar_parts), "style": style}

@@ -1,14 +1,19 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from ..db import db_session, log_audit, utc_now
 from ..security import (
+    check_login_rate_limit,
+    clear_login_failures,
     clear_session_cookie,
     create_access_token,
+    extract_token,
     get_current_user,
     hash_password,
+    record_login_failure,
+    revoke_token,
     set_session_cookie,
     verify_password,
 )
@@ -34,13 +39,18 @@ class LangUpdateRequest(BaseModel):
 
 
 @router.post("/login")
-def login(body: LoginRequest, response: Response):
+def login(body: LoginRequest, request: Request, response: Response):
     email = body.email.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = f"{client_ip}:{email}"
+    check_login_rate_limit(rate_key)
     with db_session() as conn:
         row = conn.execute("SELECT * FROM users WHERE lower(email) = ?", (email,)).fetchone()
         if not row or not verify_password(body.password, row["password_hash"]):
-            log_audit(conn, actor_id=None, actor_role="", action="login_failed", status="denied", detail={"email": email})
+            record_login_failure(rate_key)
+            log_audit(conn, actor_id=None, actor_role="", action="login_failed", status="denied")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        clear_login_failures(rate_key)
         token = create_access_token(int(row["id"]), row["role"], row["email"])
         log_audit(conn, actor_id=int(row["id"]), actor_role=row["role"], action="login_ok")
     set_session_cookie(response, token)
@@ -94,9 +104,12 @@ def register(body: RegisterRequest, response: Response):
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response):
+    tok = extract_token(request)
+    if tok:
+        revoke_token(tok)
     clear_session_cookie(response)
-    return {"ok": True}
+    return {"ok": True, "revoked": bool(tok)}
 
 
 @router.get("/me")
