@@ -204,6 +204,14 @@ def parse_guide_markdown(raw: bytes) -> list[dict[str, Any]]:
     return articles
 
 
+BUNDLED_HU_GUIDE_PATH = Path(__file__).resolve().parent / "guides" / "hu_registration_guide.md"
+
+
+def load_bundled_hu_guide_articles() -> list[dict[str, Any]]:
+    """Load and parse the server-bundled Hashemite University registration guide (official jordan_4_0 scale)."""
+    return parse_guide_markdown(BUNDLED_HU_GUIDE_PATH.read_bytes())
+
+
 def replace_dataset_courses(conn: sqlite3.Connection, dataset_id: int, courses: list[dict[str, Any]]) -> None:
     conn.execute("DELETE FROM courses WHERE dataset_id = ?", (dataset_id,))
     conn.executemany(

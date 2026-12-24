@@ -6,6 +6,7 @@ from typing import Any
 
 from .config import settings
 from .data_loader import (
+    BUNDLED_HU_GUIDE_PATH,
     load_catalog_csv_bytes,
     load_timetable_csv_bytes,
     parse_guide_markdown,
@@ -195,8 +196,8 @@ def _seed_jude_plan(conn, student_id: int, dataset_id: int) -> None:
 def seed_all() -> None:
     init_db()
     data_dir = settings.DATA_DIR
-    guide_path = data_dir / "guide" / "registration-guide.md"
-    if not guide_path.exists():
+    guide_path = BUNDLED_HU_GUIDE_PATH
+    if not guide_path.exists() or not (data_dir / "catalog.csv").exists():
         return
 
     with db_session() as conn:
