@@ -55,7 +55,7 @@ Course registration at Jordanian universities is stressful, error-prone, and opa
    - Grounded in deterministic `R1–R11` schedules, official HU guide rules, and anonymized eligibility/blocked-course reasons.
    - **Minimizes distinct campus days per week** (e.g., prefers 2-day Sun/Tue or Mon/Wed schedules over 4–5 day schedules) and renders interactive weekly timetable cards with campus-day counts.
 4. **Live Advisor Escalation & Advising Archive**:
-   - Real-time chat with Union Academic Advisors, formal overload/exception requests, post-session rating, and a dedicated **Past Sessions Archive** sub-tab with clickable read-only chat history.
+   - Real-time chat with University Academic Advisors, formal overload/exception requests, post-session rating, and a dedicated **Past Sessions Archive** sub-tab with clickable read-only chat history.
 
 ### B. Advisor Journey | رحلة المرشد الأكاديمي
 - Unified queue of pending student review requests (e.g., `>18` credit overload approval, probation guidance) and live chat sessions.
