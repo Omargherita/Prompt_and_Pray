@@ -469,4 +469,51 @@ def test_username_auth_bundled_guide_and_admin_ai_config(client: TestClient):
     assert all("sk-hu-test-9876" not in str(lg) for lg in logs)
 
 
+def test_admin_and_student_semester_type_wiring(client: TestClient):
+    adm = _login(client, "admin@northfield.edu", "Admin123!")
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # Invalid semester_type returns bilingual 400
+    r_bad = client.post(
+        "/api/admin/datasets",
+        json={"label_en": "Winter Term", "semester_type": "winter"},
+        headers=adm,
+    )
+    assert r_bad.status_code == 400
+    _assert_bilingual(r_bad.json()["detail"], expected_code="invalid_semester_type")
+
+    # Valid summer semester creation persists and exposes semester_type='summer'
+    r_sum = client.post(
+        "/api/admin/datasets",
+        json={"label_en": "Summer 2027", "label_ar": "الصيفي 2027", "semester_type": "summer"},
+        headers=adm,
+    )
+    assert r_sum.status_code == 201, r_sum.text
+    assert r_sum.json()["semester_type"] == "summer"
+    sum_id = r_sum.json()["id"]
+
+    adm_ds = next(d for d in client.get("/api/admin/datasets", headers=adm).json()["datasets"] if d["id"] == sum_id)
+    assert adm_ds["semester_type"] == "summer"
+    stu_ds = next(d for d in client.get("/api/student/datasets", headers=sara).json()["datasets"] if d["id"] == sum_id)
+    assert stu_ds["semester_type"] == "summer"
+
+    # When Sara's active dataset is switched to semester_type='summer', build-schedule enforces <= 9 credits
+    from app.db import db_session
+
+    with db_session() as conn:
+        conn.execute("UPDATE datasets SET semester_type = 'summer' WHERE id = 1")
+    r_sched = client.post(
+        "/api/student/build-schedule",
+        json={"prompt": "بدي أسجل 15 ساعة هالفصل", "lang": "ar"},
+        headers=sara,
+    )
+    assert r_sched.status_code == 200, r_sched.text
+    body = r_sched.json()
+    assert body["semester_type"] == "summer"
+    assert body["rule_max_credits"] == 9
+    for sc in body["schedules"]:
+        assert sc["total_credits"] <= 9
+
+
+
 

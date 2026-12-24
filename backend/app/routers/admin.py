@@ -20,6 +20,7 @@ from ..data_loader import (
 from ..db import (
     ALLOWED_AI_MODES,
     ALLOWED_CLI_BINARIES,
+    ALLOWED_SEMESTER_TYPES,
     db_session,
     get_ai_settings,
     log_audit,
@@ -38,10 +39,30 @@ def _detect_cli_binaries() -> dict[str, bool]:
     return {name: bool(shutil.which(name)) for name in ("codex", "gemini", "claude")}
 
 
+_SEMESTER_TYPE_ALIASES = {
+    "first": "first",
+    "second": "second",
+    "summer": "summer",
+    "1": "first",
+    "2": "second",
+    "3": "summer",
+    "s": "summer",
+    "أول": "first",
+    "اول": "first",
+    "الأول": "first",
+    "الاول": "first",
+    "ثاني": "second",
+    "الثاني": "second",
+    "صيفي": "summer",
+    "الصيفي": "summer",
+}
+
+
 class CreateDatasetRequest(BaseModel):
     label_en: str
     label_ar: str = ""
     term: str = ""
+    semester_type: str = ""
 
 
 class UpdateAiConfigRequest(BaseModel):
@@ -75,10 +96,30 @@ def create_dataset(body: CreateDatasetRequest, admin: dict = Depends(require_adm
     if not label_en:
         raise_bilingual_error(
             400,
-            "Dataset name cannot be empty. Please provide a label.",
-            "لا يمكن أن يكون اسم مجموعة البيانات فارغاً. يرجى إدخال تسمية واضحة.",
+            "Semester name cannot be empty. Please provide a label.",
+            "لا يمكن أن يكون اسم الفصل فارغاً. يرجى إدخال تسمية واضحة.",
             code="empty_dataset_label",
         )
+    term_clean = body.term.strip()
+    raw_sem = (body.semester_type or "").strip().lower()
+    if raw_sem:
+        sem_type = _SEMESTER_TYPE_ALIASES.get(raw_sem, "")
+        if sem_type not in ALLOWED_SEMESTER_TYPES:
+            raise_bilingual_error(
+                400,
+                "Invalid semester type. Choose 'first' (First), 'second' (Second), or 'summer' (Summer).",
+                "نوع الفصل غير صالح. يرجى اختيار «أول» (first) أو «ثاني» (second) أو «صيفي» (summer).",
+                code="invalid_semester_type",
+            )
+    else:
+        t_low = term_clean.lower()
+        if t_low.endswith(("-s", "-3")) or "summer" in t_low or "صيف" in t_low:
+            sem_type = "summer"
+        elif t_low.endswith("-2") or "second" in t_low or "ثاني" in t_low:
+            sem_type = "second"
+        else:
+            sem_type = "first"
+
     slug = re.sub(r"[^a-z0-9]+", "-", label_en.lower()).strip("-") or "dataset"
     with db_session() as conn:
         base_slug = slug
@@ -88,14 +129,15 @@ def create_dataset(body: CreateDatasetRequest, admin: dict = Depends(require_adm
             slug = f"{base_slug}-{i}"
         cur = conn.execute(
             """
-            INSERT INTO datasets (slug, label_en, label_ar, term, is_default, is_active, has_seats, guide_filename, created_by, created_at)
-            VALUES (?, ?, ?, ?, 0, 1, 0, ?, ?, ?)
+            INSERT INTO datasets (slug, label_en, label_ar, term, semester_type, is_default, is_active, has_seats, guide_filename, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, 1, 0, ?, ?, ?)
             """,
             (
                 slug,
                 label_en,
                 (body.label_ar or label_en).strip(),
-                body.term.strip(),
+                term_clean,
+                sem_type,
                 BUNDLED_HU_GUIDE_PATH.name,
                 admin["id"],
                 utc_now(),
@@ -104,8 +146,16 @@ def create_dataset(body: CreateDatasetRequest, admin: dict = Depends(require_adm
         ds_id = int(cur.lastrowid)
         # Automatically index the bundled official Hashemite University registration guide
         index_guide_articles(conn, ds_id, load_bundled_hu_guide_articles())
-        log_audit(conn, actor_id=admin["id"], actor_role="admin", action="create_dataset", resource_type="dataset", resource_id=str(ds_id))
-    return {"id": ds_id, "slug": slug}
+        log_audit(
+            conn,
+            actor_id=admin["id"],
+            actor_role="admin",
+            action="create_dataset",
+            resource_type="dataset",
+            resource_id=str(ds_id),
+            detail={"semester_type": sem_type},
+        )
+    return {"id": ds_id, "slug": slug, "semester_type": sem_type}
 
 
 @router.post("/datasets/{dataset_id}/set-default")
