@@ -67,6 +67,10 @@ const dict = {
   submitRating: { ar: "إرسال التقييم", en: "Submit Rating" },
   acceptSession: { ar: "قبول الجلسة", en: "Accept Session" },
   completeSession: { ar: "إنهاء الجلسة (مكتملة)", en: "Mark Completed" },
+  historyReadOnly: {
+    ar: "سجل المحادثة للقراءة فقط",
+    en: "Read-only chat history",
+  },
 } as const;
 
 export type DictKey = keyof typeof dict;

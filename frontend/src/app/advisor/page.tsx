@@ -16,6 +16,9 @@ export default function AdvisorPage() {
   const { user, ar, t, busy, error, run } = useWorkspace("advisor");
   const [index, select] = useState(0);
   const [active, setActive] = useState<ChatSession | null>(null);
+  const [selectedCompletedId, setSelectedCompletedId] = useState<number | null>(
+    null,
+  );
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const alias = (value?: string) =>
     ar ? value?.replace(/^Student #/, "طالب رقم ") : value;
@@ -153,21 +156,81 @@ export default function AdvisorPage() {
           ))}
         </>
       )}
-      {index === 1 &&
-        (sessions.some((s) => s.status === "completed") ? (
-          sessions
-            .filter((s) => s.status === "completed")
-            .map((s) => (
-              <article key={s.id}>
-                <bdi>{s.topic}</bdi>
+      {index === 1 && (() => {
+        const completedSessions = sessions.filter(
+          (s) => s.status === "completed",
+        );
+        const selected =
+          completedSessions.find((s) => s.id === selectedCompletedId) ?? null;
+        if (!completedSessions.length) return <p>{empty}</p>;
+        return (
+          <>
+            {selected && (
+              <article className="stack">
+                <div className="row">
+                  <h2>
+                    <bdi>{selected.topic}</bdi>
+                  </h2>
+                  <button
+                    type="button"
+                    className="plain"
+                    onClick={() => setSelectedCompletedId(null)}
+                  >
+                    {ar ? "إغلاق" : "Close"}
+                  </button>
+                </div>
+                <div className="row">
+                  <strong>
+                    <bdi>
+                      {selected.student?.name_shared
+                        ? selected.student.full_name
+                        : alias(selected.student?.anonymous_alias)}
+                    </bdi>
+                  </strong>
+                  <small>
+                    <Timestamp value={selected.completed_at} />
+                  </small>
+                </div>
+                <ChatPanel
+                  key={selected.id}
+                  sessionId={selected.id}
+                  sessionStatus="completed"
+                  currentRole="advisor"
+                />
+              </article>
+            )}
+            {completedSessions.map((s) => (
+              <button
+                type="button"
+                className="plain row"
+                key={s.id}
+                aria-pressed={selected?.id === s.id}
+                onClick={() =>
+                  setSelectedCompletedId((cur) => (cur === s.id ? null : s.id))
+                }
+              >
+                <div>
+                  <strong>
+                    <bdi>{s.topic}</bdi>
+                  </strong>
+                  {s.student && (
+                    <small>
+                      <bdi>
+                        {s.student.name_shared
+                          ? s.student.full_name
+                          : alias(s.student.anonymous_alias)}
+                      </bdi>
+                    </small>
+                  )}
+                </div>
                 <small>
                   <Timestamp value={s.completed_at} />
                 </small>
-              </article>
-            ))
-        ) : (
-          <p>{empty}</p>
-        ))}
+              </button>
+            ))}
+          </>
+        );
+      })()}
     </Desk>
   );
 }

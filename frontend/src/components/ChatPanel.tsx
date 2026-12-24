@@ -32,10 +32,12 @@ export function ChatPanel({
       ).sort((a, b) => a.id - b.id),
     );
   }
+  const readOnly = sessionStatus === "completed";
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     let socket: WebSocket | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
     async function refresh() {
       try {
         const res = await apiFetch<{ messages: ChatMessage[] }>(path, {
@@ -50,33 +52,35 @@ export function ChatPanel({
       }
     }
     refresh();
-    try {
-      socket = new WebSocket(getWsUrl(sessionId));
-      socket.onopen = () => setLive(true);
-      socket.onclose = () => setLive(false);
-      socket.onmessage = (e) => {
-        try {
-          const msg = JSON.parse(e.data);
-          if (msg.type === "error") {
-            setError(new ApiError(400, msg.error, msg));
-            return;
+    if (!readOnly) {
+      try {
+        socket = new WebSocket(getWsUrl(sessionId));
+        socket.onopen = () => setLive(true);
+        socket.onclose = () => setLive(false);
+        socket.onmessage = (e) => {
+          try {
+            const msg = JSON.parse(e.data);
+            if (msg.type === "error") {
+              setError(new ApiError(400, msg.error, msg));
+              return;
+            }
+            if (msg.type === "message" && msg.session_id === sessionId)
+              append([msg]);
+          } catch {
+            refresh();
           }
-          if (msg.type === "message" && msg.session_id === sessionId)
-            append([msg]);
-        } catch {
-          refresh();
-        }
-      };
-    } catch {
-      setLive(false);
+        };
+      } catch {
+        setLive(false);
+      }
+      timer = setInterval(refresh, 4000);
     }
-    const timer = setInterval(refresh, 4000);
     return () => {
       controller.abort();
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       socket?.close();
     };
-  }, [path, sessionId]);
+  }, [path, sessionId, readOnly]);
   useEffect(() => {
     if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [messages.length]);
@@ -87,20 +91,26 @@ export function ChatPanel({
           ? ar
             ? "تعذر تحديث المحادثة. نحاول مجددًا."
             : "Could not sync messages. Retrying."
-          : live
-            ? ar
-              ? "متصل الآن"
-              : "Connected"
-            : ar
-              ? "تحديث دوري للرسائل"
-              : "Checking for new messages"}
+          : readOnly
+            ? t("historyReadOnly")
+            : live
+              ? ar
+                ? "متصل الآن"
+                : "Connected"
+              : ar
+                ? "تحديث دوري للرسائل"
+                : "Checking for new messages"}
       </small>
       <div ref={feed} className="feed" role="log">
         {!messages.length && (
           <p>
-            {ar
-              ? "ابدأ المحادثة بكتابة سؤالك."
-              : "Send a message to start the conversation."}
+            {readOnly
+              ? ar
+                ? "لا توجد رسائل في هذه الجلسة."
+                : "No messages in this session."
+              : ar
+                ? "ابدأ المحادثة بكتابة سؤالك."
+                : "Send a message to start the conversation."}
           </p>
         )}
         {messages.map((m) => (
@@ -146,50 +156,52 @@ export function ChatPanel({
             ))}
           </div>
         )}
-      <form
-        className="actions"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!draft.trim() || sending) return;
-          setSending(true);
-          setError(null);
-          try {
-            const res = await apiFetch<{ message: ChatMessage }>(path, {
-              method: "POST",
-              body: JSON.stringify({ content: draft.trim() }),
-            });
-            append([res.message]);
-            setDraft("");
-          } catch (e) {
-            setError(e);
-          } finally {
-            setSending(false);
-          }
-        }}
-      >
-        <input
-          dir="auto"
-          disabled={sending || sessionStatus === "completed"}
-          aria-label={ar ? "رسالتك" : "Message"}
-          placeholder={ar ? "اكتب رسالتك" : "Type your message..."}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-        />
-        {!sending && sessionStatus !== "completed" && (
-          <Dictation
-            append={(text) =>
-              setDraft((value) => [value, text].filter(Boolean).join(" "))
+      {!readOnly && (
+        <form
+          className="actions"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!draft.trim() || sending) return;
+            setSending(true);
+            setError(null);
+            try {
+              const res = await apiFetch<{ message: ChatMessage }>(path, {
+                method: "POST",
+                body: JSON.stringify({ content: draft.trim() }),
+              });
+              append([res.message]);
+              setDraft("");
+            } catch (e) {
+              setError(e);
+            } finally {
+              setSending(false);
             }
-          />
-        )}
-        <button
-          className="primary"
-          aria-label={t("send")}
-          disabled={!draft.trim() || sending || sessionStatus === "completed"}
+          }}
         >
-          <ArrowUp aria-hidden="true" />
-        </button>
-      </form>
+          <input
+            dir="auto"
+            disabled={sending}
+            aria-label={ar ? "رسالتك" : "Message"}
+            placeholder={ar ? "اكتب رسالتك" : "Type your message..."}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          {!sending && (
+            <Dictation
+              append={(text) =>
+                setDraft((value) => [value, text].filter(Boolean).join(" "))
+              }
+            />
+          )}
+          <button
+            className="primary"
+            aria-label={t("send")}
+            disabled={!draft.trim() || sending}
+          >
+            <ArrowUp aria-hidden="true" />
+          </button>
+        </form>
+      )}
     </div>
   );
 }
