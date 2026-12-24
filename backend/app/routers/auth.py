@@ -26,14 +26,17 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    identifier: str = ""
+    email: str = ""
+    username: str = ""
+    password: str = ""
 
 
 class RegisterRequest(BaseModel):
     email: str
     password: str = Field(min_length=6)
     full_name: str = Field(min_length=2)
+    username: str = ""
     university_id: str = ""
     preferred_lang: str = "ar"
 
@@ -43,31 +46,45 @@ class LangUpdateRequest(BaseModel):
 
 
 _SIMPLE_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,32}$")
 
 
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response):
-    email = body.email.strip().lower()
-    if not email or not body.password:
+    raw_identifier = (body.identifier or body.email or body.username or "").strip().lower()
+    if not raw_identifier or not body.password:
         raise_bilingual_error(
             status.HTTP_400_BAD_REQUEST,
-            "Please enter both your email address and password.",
-            "يرجى إدخال البريد الإلكتروني وكلمة المرور.",
+            "Please enter both your email or username and your password.",
+            "يرجى إدخال البريد الإلكتروني أو اسم المستخدم وكلمة المرور.",
             code="missing_credentials",
         )
     client_ip = request.client.host if request.client else "unknown"
-    rate_key = f"{client_ip}:{email}"
+    rate_key = f"{client_ip}:{raw_identifier}"
     check_login_rate_limit(rate_key)
     with db_session() as conn:
-        row = conn.execute("SELECT * FROM users WHERE lower(email) = ?", (email,)).fetchone()
-        demo_disabled = email in settings.DEMO_ACCOUNT_EMAILS and not settings.ENABLE_DEMO_ACCOUNTS
+        row = conn.execute(
+            """
+            SELECT * FROM users
+            WHERE lower(email) = ?
+               OR lower(username) = ?
+               OR (instr(email, '@') > 1 AND lower(substr(email, 1, instr(email, '@') - 1)) = ?)
+            LIMIT 1
+            """,
+            (raw_identifier, raw_identifier, raw_identifier),
+        ).fetchone()
+        row_email = row["email"].strip().lower() if row else raw_identifier
+        demo_disabled = (
+            (raw_identifier in settings.DEMO_ACCOUNT_EMAILS or row_email in settings.DEMO_ACCOUNT_EMAILS)
+            and not settings.ENABLE_DEMO_ACCOUNTS
+        )
         if demo_disabled or not row or not verify_password(body.password, row["password_hash"]):
             record_login_failure(rate_key)
             log_audit(conn, actor_id=None, actor_role="", action="login_failed", status="denied")
             raise_bilingual_error(
                 status.HTTP_401_UNAUTHORIZED,
-                "Invalid email or password. Please check your credentials and try again.",
-                "البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.",
+                "Invalid email/username or password. Please check your credentials and try again.",
+                "البريد الإلكتروني أو اسم المستخدم أو كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.",
                 code="invalid_credentials",
             )
         clear_login_failures(rate_key)
@@ -79,6 +96,7 @@ def login(body: LoginRequest, request: Request, response: Response):
         "user": {
             "id": row["id"],
             "email": row["email"],
+            "username": row["username"] if "username" in row.keys() else "",
             "full_name": row["full_name"],
             "university_id": row["university_id"],
             "role": row["role"],
@@ -92,6 +110,7 @@ def login(body: LoginRequest, request: Request, response: Response):
 def register(body: RegisterRequest, response: Response):
     email = body.email.strip().lower()
     full_name = body.full_name.strip()
+    requested_username = body.username.strip().lower()
     if not _SIMPLE_EMAIL_RE.match(email):
         raise_bilingual_error(
             status.HTTP_400_BAD_REQUEST,
@@ -105,6 +124,13 @@ def register(body: RegisterRequest, response: Response):
             "Please enter your full name (at least 2 characters).",
             "يرجى إدخال الاسم الكامل (حرفان على الأقل).",
             code="invalid_full_name",
+        )
+    if requested_username and not _USERNAME_RE.match(requested_username):
+        raise_bilingual_error(
+            status.HTTP_400_BAD_REQUEST,
+            "Username must be 3–32 characters using lowercase letters, numbers, dots, underscores, or hyphens.",
+            "يجب أن يتكون اسم المستخدم من 3 إلى 32 حرفاً (أحرف إنجليزية صغيرة أو أرقام أو . أو _ أو -).",
+            code="invalid_username",
         )
     if email in settings.DEMO_ACCOUNT_EMAILS:
         raise_bilingual_error(
@@ -122,15 +148,42 @@ def register(body: RegisterRequest, response: Response):
                 "هذا البريد الإلكتروني مسجّل مسبقاً. يرجى تسجيل الدخول بدلاً من ذلك.",
                 code="email_already_registered",
             )
+        if requested_username:
+            u_exists = conn.execute("SELECT id FROM users WHERE lower(username) = ?", (requested_username,)).fetchone()
+            if u_exists:
+                raise_bilingual_error(
+                    status.HTTP_409_CONFLICT,
+                    "This username is already taken. Please choose another username.",
+                    "اسم المستخدم هذا مستخدم بالفعل. يرجى اختيار اسم مستخدم آخر.",
+                    code="username_already_taken",
+                )
+            final_username = requested_username
+        else:
+            base_u = re.sub(r"[^a-z0-9._-]+", "", email.split("@", 1)[0]) or "student"
+            final_username = base_u
+            suffix = 1
+            while conn.execute("SELECT id FROM users WHERE lower(username) = ?", (final_username,)).fetchone():
+                suffix += 1
+                final_username = f"{base_u}{suffix}"
+
         default_ds = conn.execute("SELECT id FROM datasets WHERE is_default = 1 LIMIT 1").fetchone()
         ds_id = int(default_ds["id"]) if default_ds else None
         # Self-registration is strictly 'student' role (never admin/advisor!)
         cur = conn.execute(
             """
-            INSERT INTO users (email, password_hash, full_name, university_id, role, preferred_lang, active_dataset_id, created_at)
-            VALUES (?, ?, ?, ?, 'student', ?, ?, ?)
+            INSERT INTO users (email, username, password_hash, full_name, university_id, role, preferred_lang, active_dataset_id, created_at)
+            VALUES (?, ?, ?, ?, ?, 'student', ?, ?, ?)
             """,
-            (email, hash_password(body.password), body.full_name.strip(), body.university_id.strip(), body.preferred_lang if body.preferred_lang in {"ar", "en"} else "ar", ds_id, utc_now()),
+            (
+                email,
+                final_username,
+                hash_password(body.password),
+                full_name,
+                body.university_id.strip(),
+                body.preferred_lang if body.preferred_lang in {"ar", "en"} else "ar",
+                ds_id,
+                utc_now(),
+            ),
         )
         uid = int(cur.lastrowid)
         log_audit(conn, actor_id=uid, actor_role="student", action="register_student")
@@ -141,7 +194,8 @@ def register(body: RegisterRequest, response: Response):
         "user": {
             "id": uid,
             "email": email,
-            "full_name": body.full_name.strip(),
+            "username": final_username,
+            "full_name": full_name,
             "university_id": body.university_id.strip(),
             "role": "student",
             "preferred_lang": body.preferred_lang if body.preferred_lang in {"ar", "en"} else "ar",
