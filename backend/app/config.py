@@ -44,6 +44,16 @@ class Settings:
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
     COOKIE_NAME: str = "sra_session"
+    # Seeded accounts contain public demo passwords and must be explicitly enabled.
+    ENABLE_DEMO_ACCOUNTS: bool = os.getenv("ENABLE_DEMO_ACCOUNTS", "false").strip().lower() == "true"
+    DEMO_ACCOUNT_EMAILS: frozenset[str] = frozenset({
+        "admin@northfield.edu",
+        "advisor@northfield.edu",
+        "sara@northfield.edu",
+        "laith@northfield.edu",
+        "jude@northfield.edu",
+        "reem@northfield.edu",
+    })
 
     CORS_ORIGINS: list[str] = [
         o.strip()

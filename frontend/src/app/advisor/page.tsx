@@ -40,19 +40,31 @@ export default function AdvisorPage() {
   };
 
   useEffect(() => {
-    apiFetch<{ user: User }>("/api/auth/me")
-      .then((res) => {
+    let disposed = false;
+    let timer: number | undefined;
+
+    const initialize = async () => {
+      try {
+        const res = await apiFetch<{ user: User }>("/api/auth/me");
+        if (disposed) return;
         if (res.user.role !== "advisor") {
           router.push("/");
           return;
         }
         setUser(res.user);
-        loadAll();
-        const timer = window.setInterval(loadAll, 5000);
-        return () => window.clearInterval(timer);
-      })
-      .catch(() => router.push("/"));
-  }, []);
+        await loadAll();
+        if (!disposed) timer = window.setInterval(loadAll, 5000);
+      } catch {
+        if (!disposed) router.push("/");
+      }
+    };
+
+    initialize();
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [router]);
 
   const accept = async (sid: number) => {
     setError("");

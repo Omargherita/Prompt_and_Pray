@@ -23,6 +23,7 @@ def e2e_client():
         os.environ["JWT_SECRET"] = "test-secret-key-for-e2e-suite-123456"
 
         from app import config, main, seed
+        config.settings.ENABLE_DEMO_ACCOUNTS = True
 
         config.settings.DB_PATH = tmp / "e2e_test.db"
         config.settings.UPLOAD_DIR = tmp / "uploads"

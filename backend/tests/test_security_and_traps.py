@@ -22,6 +22,7 @@ def test_client():
         os.environ["JWT_SECRET"] = "test-secret-key-for-sec-tests-123456"
 
         from app import config, seed, main
+        config.settings.ENABLE_DEMO_ACCOUNTS = True
         config.settings.DB_PATH = tmp / "sec_test.db"
         config.settings.UPLOAD_DIR = tmp / "uploads"
         config.settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)

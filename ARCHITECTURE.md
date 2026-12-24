@@ -4,7 +4,7 @@
 
 ```
 Tier 1: Presentation (Next.js App Router, TypeScript, Tailwind CSS)
-  - Role dashboards: /admin, /student, /advisor (+ / login/demo)
+  - Role dashboards: /admin, /student, /advisor (+ / login; seeded demo access is opt-in)
   - Dynamic RTL/LTR (dir="rtl"|"ltr") via CSS logical properties & <bdi dir="ltr">
   - Central CSS variables in globals.css for effortless future theme restyling
         │  HTTP-only JWT session cookie + WebSocket (/ws/chat/{id})
@@ -68,13 +68,13 @@ settings or certify compliance. Use synthetic records on the trusted demo LAN.
 
 | Risk | Evidence reviewed | Remaining limits |
 |---|---|---|
-| A01 Access control | Role and ownership checks, cross-student and advisor upload 403 tests, chat participant checks | Keep seeded accounts off public deployments. |
+| A01 Access control | Role and ownership checks, cross-student and advisor upload 403 tests, chat participant checks | Seeded accounts are disabled by default; keep them off public deployments. |
 | A02 Configuration | API response header tests and configured CORS origins | FastAPI middleware covers API responses. Review frontend headers separately. Disable reload outside development. |
 | A03 Supply chain | Frontend lockfile, clean npm audit and Python pip check | Python lower bounds permit drift. Compatibility checks do not scan Python advisories. |
 | A04 Cryptography | Salted scrypt and Fernet helper round-trip test | HTTP and WS on the LAN lack transport encryption. Protect SQLite, uploads and local key files. Use TLS, WSS and secure cookies outside the demo. |
 | A05 Injection | Bound SQL values, adversarial prompt tests and deterministic schedule validation | Continue treating all uploaded and chat content as untrusted. |
 | A06 Design | File type and slot checks, local masking, consent tests | Confirm extracted records before use. Restrict access to source files. |
-| A07 Authentication | JWT expiry, HttpOnly SameSite cookies, logout revocation test and login limiter | Limiter state is process-local. Demo passwords are public. |
+| A07 Authentication | JWT expiry, HttpOnly SameSite cookies, logout revocation test and login limiter | Limiter state is process-local. Public demo passwords require explicit opt-in and must remain off public deployments. |
 | A08 Integrity | Upload hashes and independent GPA recomputation, including threshold tests | A mismatch can reflect grading scale or OCR. Hashes alone cannot prove provenance. |
 | A09 Logging | Audit events and filtered AI previews, PII regression checks | Filenames and event metadata can be sensitive. Central alerts and retention controls remain operational work. |
 | A10 Exceptional conditions | Generic HTTP 500 handler, invalid upload tests and local fallbacks | Monitor failed processing and test recovery under load separately. |

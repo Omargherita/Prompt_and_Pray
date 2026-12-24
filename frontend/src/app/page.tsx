@@ -17,6 +17,10 @@ const DEMO_USERS = [
   { labelAr: "ريم خالد (التقرير البديل)", labelEn: "Reem Khaled (report-sample)", role: "roleStudent", email: "reem@northfield.edu", pw: "Student123!", noteAr: "معدل 2.83", note: "GPA 2.83" },
 ] as const;
 
+// Seeded quick-login credentials are for trusted local/demo environments only.
+// Keep the production bundle free of this convenience UI unless explicitly enabled.
+const SHOW_DEMO_ACCOUNTS = process.env.NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS === "true";
+
 export default function HomePage() {
   const { lang, t } = useI18n();
   const router = useRouter();
@@ -173,20 +177,22 @@ export default function HomePage() {
             </div>
           </section>
         </div>
-        <section className="roster">
-          <h2>{t("demoAccounts")}</h2>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-8">
-            {DEMO_USERS.map((u) => (
-              <button key={u.email} disabled={loading} onClick={() => quickLogin(u.email, u.pw)}>
-                <span>
-                  <strong>{lang === "ar" ? u.labelAr : u.labelEn}</strong>
-                  <bdi>{t(u.role)}</bdi>
-                </span>
-                <small><bdi>{lang === "ar" ? u.noteAr : u.note}</bdi></small>
-              </button>
-            ))}
-          </div>
-        </section>
+        {SHOW_DEMO_ACCOUNTS && (
+          <section className="roster">
+            <h2>{t("demoAccounts")}</h2>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-8">
+              {DEMO_USERS.map((u) => (
+                <button key={u.email} disabled={loading} onClick={() => quickLogin(u.email, u.pw)}>
+                  <span>
+                    <strong>{lang === "ar" ? u.labelAr : u.labelEn}</strong>
+                    <bdi>{t(u.role)}</bdi>
+                  </span>
+                  <small><bdi>{lang === "ar" ? u.noteAr : u.note}</bdi></small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );

@@ -729,7 +729,7 @@ export default function StudentPage() {
                         }
                       }}
                     >
-                      <option value="northfield_4_0">{lang === "ar" ? "المادة 15 (تجريبي)" : "Demo Art. 15"} (A=4.0, A-=3.7)</option>
+                      <option value="northfield_4_0">{lang === "ar" ? "سلم المادة 15" : "Art. 15 scale"} (A=4.0, A-=3.7)</option>
                       <option value="jordan_4_0">{lang === "ar" ? "السلم الأردني" : "Jordan Quarter-Step"} (A+=4.0, A=3.75, A-=3.5)</option>
                     </select>
                   </div>
@@ -753,7 +753,7 @@ export default function StudentPage() {
                       <div className="font-bold"><Bidi>{v.comparison.gpa_delta ?? "—"}</Bidi></div>
                     </div>
                     <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5">
-                      <div className="text-xs text-[var(--ink-muted)]">{lang === "ar" ? "التجريبي / الأردني" : "Demo / Jordan"}</div>
+                      <div className="text-xs text-[var(--ink-muted)]">{lang === "ar" ? "المادة 15 / الأردني" : "Art. 15 / Jordan"}</div>
                       <div className="font-bold text-[11px]">
                         <Bidi>{`${v.dual_scale_comparison.northfield_4_0.toFixed(2)} / ${v.dual_scale_comparison.jordan_4_0.toFixed(2)}`}</Bidi>
                       </div>
