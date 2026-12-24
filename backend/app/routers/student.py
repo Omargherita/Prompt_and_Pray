@@ -251,7 +251,7 @@ class SubmitRatingRequest(BaseModel):
 def student_list_datasets(user: dict = Depends(require_student)):
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT id, slug, label_en, label_ar, term, is_default, has_seats FROM datasets WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+            "SELECT id, slug, label_en, label_ar, term, semester_type, is_default, has_seats FROM datasets WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
         ).fetchall()
     return {"datasets": [dict(r) for r in rows], "active_dataset_id": user.get("active_dataset_id")}
 
@@ -332,7 +332,7 @@ async def upload_study_plan(
                     detected_type=validation["detected_type"],
                     courses_catalog=catalog_rows,
                 )
-        ds_meta = conn.execute("SELECT id, slug, label_en, label_ar, term FROM datasets WHERE id = ?", (ds_id,)).fetchone()
+        ds_meta = conn.execute("SELECT id, slug, label_en, label_ar, term, semester_type FROM datasets WHERE id = ?", (ds_id,)).fetchone()
         standing = compute_academic_standing(parsed["courses"])
 
         # Anti-tampering GPA verification (OWASP A08:2025) — reject printed value on >0.01 GPA or >=1 hr delta
@@ -706,6 +706,8 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
                 code="confirmed_plan_required",
             )
         ds_id = int(plan["dataset_id"])
+        ds_info = conn.execute("SELECT semester_type FROM datasets WHERE id = ?", (ds_id,)).fetchone()
+        semester_type = ds_info["semester_type"] if ds_info and ds_info["semester_type"] else None
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
         articles = load_articles_map(conn, ds_id)
@@ -738,6 +740,7 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             intent=intent,
             articles_by_num=articles,
             max_results=3,
+            semester_type=semester_type,
         )
         for sched in result.get("schedules") or []:
             sched["citations"] = _ensure_verified_citations(sched.get("citations") or [], articles)
@@ -762,6 +765,7 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
         log_audit(conn, actor_id=student["id"], actor_role="student", action="build_schedule", resource_type="schedule", resource_id=str(sched_record_id))
         return {
             "id": sched_record_id,
+            "semester_type": semester_type,
             "intent": intent,
             "standing": standing,
             "explanations": explanations,
