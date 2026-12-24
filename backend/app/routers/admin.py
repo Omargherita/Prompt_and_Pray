@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+
+from ..config import settings
+from ..data_loader import (
+    load_catalog_csv_bytes,
+    load_timetable_csv_bytes,
+    parse_guide_markdown,
+    replace_dataset_courses,
+    replace_dataset_sections,
+)
+from ..db import db_session, log_audit, utc_now
+from ..rag import index_guide_articles
+from ..security import require_admin, safe_sha256
+from ..validator import validate_upload
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+class CreateDatasetRequest(BaseModel):
+    label_en: str
+    label_ar: str = ""
+    term: str = "2026-2"
+
+
+@router.get("/datasets")
+def list_datasets(admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.*,
+                (SELECT COUNT(*) FROM courses c WHERE c.dataset_id = d.id) AS course_count,
+                (SELECT COUNT(*) FROM sections s WHERE s.dataset_id = d.id) AS section_count,
+                (SELECT COUNT(*) FROM guide_articles g WHERE g.dataset_id = d.id) AS article_count
+            FROM datasets d
+            ORDER BY d.is_default DESC, d.id ASC
+            """
+        ).fetchall()
+    return {"datasets": [dict(r) for r in rows]}
+
+
+@router.post("/datasets", status_code=201)
+def create_dataset(body: CreateDatasetRequest, admin: dict = Depends(require_admin)):
+    slug = re.sub(r"[^a-z0-9]+", "-", body.label_en.lower()).strip("-") or "dataset"
+    with db_session() as conn:
+        base_slug = slug
+        i = 1
+        while conn.execute("SELECT id FROM datasets WHERE slug = ?", (slug,)).fetchone():
+            i += 1
+            slug = f"{base_slug}-{i}"
+        cur = conn.execute(
+            """
+            INSERT INTO datasets (slug, label_en, label_ar, term, is_default, is_active, has_seats, created_by, created_at)
+            VALUES (?, ?, ?, ?, 0, 1, 0, ?, ?)
+            """,
+            (slug, body.label_en.strip(), (body.label_ar or body.label_en).strip(), body.term.strip(), admin["id"], utc_now()),
+        )
+        ds_id = int(cur.lastrowid)
+        log_audit(conn, actor_id=admin["id"], actor_role="admin", action="create_dataset", resource_type="dataset", resource_id=str(ds_id))
+    return {"id": ds_id, "slug": slug}
+
+
+@router.post("/datasets/{dataset_id}/set-default")
+def set_default_dataset(dataset_id: int, admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        exists = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        conn.execute("UPDATE datasets SET is_default = 0")
+        conn.execute("UPDATE datasets SET is_default = 1 WHERE id = ?", (dataset_id,))
+        log_audit(conn, actor_id=admin["id"], actor_role="admin", action="set_default_dataset", resource_type="dataset", resource_id=str(dataset_id))
+    return {"ok": True, "default_dataset_id": dataset_id}
+
+
+@router.post("/upload/{slot}")
+async def upload_global_kb_file(
+    slot: str,
+    dataset_id: int = Form(...),
+    file: UploadFile = File(...),
+    admin: dict = Depends(require_admin),
+):
+    """Admin Global Knowledge Base upload (catalog | timetable | guide) with 2-stage validation."""
+    if slot not in {"catalog", "timetable", "guide"}:
+        raise HTTPException(status_code=400, detail="Invalid slot. Must be 'catalog', 'timetable', or 'guide'.")
+
+    raw = await file.read()
+    filename = file.filename or f"{slot}.dat"
+    validation = validate_upload(filename=filename, data=raw, target_slot=slot)
+    if not validation["ok"]:
+        with db_session() as conn:
+            log_audit(
+                conn, actor_id=admin["id"], actor_role="admin",
+                action=f"upload_{slot}_rejected", resource_type="dataset", resource_id=str(dataset_id),
+                status="rejected", detail={"filename": filename, "validation": validation},
+            )
+        raise HTTPException(status_code=400, detail=validation)
+
+    sha = safe_sha256(raw)
+    warnings: list[str] = []
+    count = 0
+    has_seats = False
+
+    with db_session() as conn:
+        ds = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not ds:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        try:
+            if slot == "catalog":
+                rows, warnings = load_catalog_csv_bytes(raw)
+                replace_dataset_courses(conn, dataset_id, rows)
+                conn.execute("UPDATE datasets SET catalog_filename = ? WHERE id = ?", (filename, dataset_id))
+                count = len(rows)
+            elif slot == "timetable":
+                rows, has_seats, warnings = load_timetable_csv_bytes(raw)
+                replace_dataset_sections(conn, dataset_id, rows, has_seats)
+                conn.execute("UPDATE datasets SET timetable_filename = ? WHERE id = ?", (filename, dataset_id))
+                count = len(rows)
+            elif slot == "guide":
+                articles = parse_guide_markdown(raw)
+                index_guide_articles(conn, dataset_id, articles)
+                conn.execute("UPDATE datasets SET guide_filename = ? WHERE id = ?", (filename, dataset_id))
+                count = len(articles)
+        except ValueError as exc:
+            log_audit(
+                conn, actor_id=admin["id"], actor_role="admin",
+                action=f"parse_{slot}_failed", resource_type="dataset", resource_id=str(dataset_id),
+                status="rejected", detail={"error": str(exc)},
+            )
+            raise HTTPException(status_code=400, detail={"ok": False, "stage": 2, "error": str(exc)}) from exc
+
+        # Persist isolated read-only copy (never executable)
+        stored_name = f"admin_ds{dataset_id}_{slot}_{sha[:10]}.dat"
+        (settings.UPLOAD_DIR / stored_name).write_bytes(raw)
+
+        log_audit(
+            conn, actor_id=admin["id"], actor_role="admin",
+            action=f"upload_{slot}_ok", resource_type="dataset", resource_id=str(dataset_id),
+            detail={"filename": filename, "count": count, "sha256": sha[:16], "warnings": warnings, "injection_flags": validation.get("injection_flags", [])},
+        )
+
+    return {
+        "ok": True,
+        "slot": slot,
+        "dataset_id": dataset_id,
+        "filename": filename,
+        "records_loaded": count,
+        "has_seats": has_seats,
+        "warnings": warnings,
+        "validation": validation,
+    }
+
+
+@router.get("/ratings")
+def list_advisor_ratings(admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT r.id, r.session_id, r.rating, r.description, r.created_at,
+                   s.full_name AS student_name,
+                   a.full_name AS advisor_name,
+                   cs.topic, cs.completed_at
+            FROM session_ratings r
+            JOIN users s ON s.id = r.student_id
+            LEFT JOIN users a ON a.id = r.advisor_id
+            JOIN chat_sessions cs ON cs.id = r.session_id
+            ORDER BY r.created_at DESC
+            """
+        ).fetchall()
+        avg_row = conn.execute("SELECT AVG(rating) AS avg_rating, COUNT(*) AS total FROM session_ratings").fetchone()
+    return {
+        "summary": {
+            "average_rating": round(float(avg_row["avg_rating"]), 2) if avg_row and avg_row["avg_rating"] is not None else None,
+            "total_ratings": int(avg_row["total"]) if avg_row else 0,
+        },
+        "ratings": [dict(r) for r in rows],
+    }
+
+
+@router.get("/outbound-ai-logs")
+def list_outbound_ai_logs(limit: int = 50, admin: dict = Depends(require_admin)):
+    """Privacy audit endpoint proving NO student name/ID ever leaves the server to any AI."""
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT id, student_id, purpose, provider, pii_fields_stripped_json, redacted_payload_preview, leak_check_passed, created_at FROM outbound_ai_logs ORDER BY id DESC LIMIT ?",
+            (min(limit, 200),),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["pii_fields_stripped"] = json.loads(d.pop("pii_fields_stripped_json") or "[]")
+        out.append(d)
+    return {"logs": out}
+
+
+@router.get("/audit-logs")
+def list_audit_logs(limit: int = 100, admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?",
+            (min(limit, 300),),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["detail"] = json.loads(d.pop("detail_json") or "{}")
+        out.append(d)
+    return {"logs": out}

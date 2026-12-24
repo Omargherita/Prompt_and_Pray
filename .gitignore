@@ -1,1 +1,21 @@
 .board/
+.env
+.env.local
+data/
+uploads/
+fixtures/synthetic-traps/tmp/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+.venv/
+venv/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+*.log
+PRAY(1).md
+requirements and resources/
