@@ -34,6 +34,7 @@ Humans over agents. Only the team lead reassigns work between teammates. If anyo
 4. Open a PR with `Closes #N`. The author merges their own PR once it works locally.
 5. Always `git fetch` and rebase before pushing. Never force-push shared branches.
 6. If a merge changes something other teammates depend on (an API, a schema, an env var), post on the board when it lands.
+7. Keep `docs/PROJECT_REVIEW_EN_AR.md` and `docs/PITCH_DECK_EN_AR.pdf` (regenerated via `docs/generate_pitch_deck.py`) synced whenever user-facing features or architectural capabilities change.
 
 ## 4. Who owns what
 
