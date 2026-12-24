@@ -40,8 +40,12 @@ interface CatalogCourse {
   name: string;
   credits: number;
   category: string;
-  prerequisites: string[];
-  equivalent_codes: string[];
+  prerequisites: string;
+  corequisites?: string;
+  year?: number;
+  difficulty?: number;
+  equivalent_codes: string;
+  notes?: string;
 }
 
 interface TimetableSection {
@@ -55,10 +59,13 @@ interface TimetableSection {
   instructor: string;
   seats_left: number | null;
   term: string;
+  name?: string;
+  credits?: number;
+  department?: string;
 }
 
-const asList = (value: unknown) =>
-  Array.isArray(value) ? value.map(String) : value ? [String(value)] : [];
+const asText = (value: unknown) =>
+  Array.isArray(value) ? value.map(String).join(", ") : String(value ?? "");
 
 export default function AdminPage() {
   const { user, ar, lang, busy, error, run } = useWorkspace("admin");
@@ -108,30 +115,33 @@ export default function AdminPage() {
     setAiLogs(logRes.logs);
   };
 
+  const loadPreview = async (datasetId: number) => {
+    const [catalogRes, timetableRes] = await Promise.all([
+      apiFetch<{ courses: CatalogCourse[] }>(
+        `/api/admin/datasets/${datasetId}/catalog`,
+      ),
+      apiFetch<{ sections: TimetableSection[] }>(
+        `/api/admin/datasets/${datasetId}/timetable`,
+      ),
+    ]);
+    setCatalog(
+      (catalogRes.courses ?? []).map((course) => ({
+        ...course,
+        prerequisites: asText(course.prerequisites),
+        equivalent_codes: asText(course.equivalent_codes || course.notes),
+        notes: asText(course.notes || course.equivalent_codes),
+      })),
+    );
+    setTimetable(timetableRes.sections ?? []);
+    setPreviewMsg(null);
+  };
+
   useEffect(() => {
     if (user) run(loadAll);
   }, [user]);
   useEffect(() => {
     if (!user || !selectedDs) return;
-    run(async () => {
-      const [catalogRes, timetableRes] = await Promise.all([
-        apiFetch<{ courses: CatalogCourse[] }>(
-          `/api/admin/datasets/${selectedDs}/catalog`,
-        ),
-        apiFetch<{ sections: TimetableSection[] }>(
-          `/api/admin/datasets/${selectedDs}/timetable`,
-        ),
-      ]);
-      setCatalog(
-        (catalogRes.courses ?? []).map((course) => ({
-          ...course,
-          prerequisites: asList(course.prerequisites),
-          equivalent_codes: asList(course.equivalent_codes),
-        })),
-      );
-      setTimetable(timetableRes.sections ?? []);
-      setPreviewMsg(null);
-    });
+    run(() => loadPreview(selectedDs));
   }, [user, selectedDs]);
   const terms = ar
     ? { first: "أول", second: "ثاني", summer: "صيفي" }
@@ -296,6 +306,7 @@ export default function AdminPage() {
                       });
                       form.reset();
                       await loadAll();
+                      await loadPreview(ds.id);
                     });
                   }}
                 >
@@ -318,188 +329,373 @@ export default function AdminPage() {
               ))}
             </article>
           )}
-          {ds && (
-            <article className="stack preview-editor">
-              <div className="row">
-                <h2>{ar ? "معاينة وتحرير البيانات" : "Preview & edit data"}</h2>
-                <span>{ar ? "الفصل المحدد" : "Selected semester"}: <Bidi>{ds.term}</Bidi></span>
-              </div>
-              <div className="row" role="tablist" aria-label={ar ? "نوع البيانات" : "Data type"}>
-                <div className="segments">
-                  {(["catalog", "timetable"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      aria-pressed={previewTab === tab}
-                      onClick={() => {
-                        setPreviewTab(tab);
-                        setPreviewSearch("");
-                        setPreviewMsg(null);
-                      }}
-                    >
-                      {tab === "catalog"
-                        ? ar
-                          ? "دليل المواد"
-                          : "Catalog"
-                        : ar
-                          ? "جدول الشعب"
-                          : "Timetable"}
-                    </button>
-                  ))}
+          {ds && (() => {
+            const query = previewSearch.trim().toLowerCase();
+            const catalogHeaders = ar
+              ? ["الرمز", "اسم المادة", "الساعات", "الفئة", "المتطلبات السابقة", "الرموز المكافئة", ""]
+              : ["Code", "Name", "Credits", "Category", "Prerequisites", "Equivalent codes", ""];
+            const timetableHeaders = ar
+              ? ["المادة", "الشعبة", "الأيام", "البداية", "النهاية", "القاعة", "المدرس", "المقاعد المتاحة", "الفصل", ""]
+              : ["Course", "Section", "Days", "Start", "End", "Room", "Instructor", "Seats left", "Term", ""];
+            const filteredCatalog = catalog.filter((course) =>
+              !query ||
+              [
+                course.code,
+                course.name,
+                course.category,
+                course.prerequisites,
+                course.equivalent_codes,
+              ]
+                .join(" ")
+                .toLowerCase()
+                .includes(query),
+            );
+            const filteredTimetable = timetable.filter((section) =>
+              !query ||
+              [
+                section.course_code,
+                section.section_no,
+                section.days,
+                section.room,
+                section.instructor,
+                section.term,
+              ]
+                .join(" ")
+                .toLowerCase()
+                .includes(query),
+            );
+            return (
+              <article className="stack preview-editor">
+                <div className="row">
+                  <h2>{ar ? "معاينة وتحرير البيانات" : "Preview & edit data"}</h2>
+                  <small>
+                    {ar ? "الفصل المحدد:" : "Selected semester:"}{" "}
+                    <Bidi>{ds.term}</Bidi>
+                  </small>
                 </div>
-                <input
-                  value={previewSearch}
-                  onChange={(e) => setPreviewSearch(e.target.value)}
-                  placeholder={ar ? "بحث..." : "Search..."}
-                  aria-label={ar ? "بحث" : "Search"}
-                />
-              </div>
-              {previewTab === "catalog" ? (
-                <div className="scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        {["Code", "Name", "Credits", "Category", "Prerequisites", "Equivalent codes", ""].map((heading, i) => (
-                          <th key={heading || i}>
-                            {ar
-                              ? ["الرمز", "اسم المادة", "الساعات", "الفئة", "المتطلبات السابقة", "الرموز المكافئة", ""][i]
-                              : heading}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {catalog
-                        .filter((course) =>
-                          [course.code, course.name, course.category]
-                            .join(" ")
-                            .toLowerCase()
-                            .includes(previewSearch.toLowerCase()),
-                        )
-                        .map((course) => (
-                          <tr key={course.id}>
-                            {(["code", "name", "credits", "category", "prerequisites", "equivalent_codes"] as const).map((field) => (
-                              <td key={field}>
-                                <input
-                                  type={field === "credits" ? "number" : "text"}
-                                  min={field === "credits" ? 0 : undefined}
-                                  value={Array.isArray(course[field]) ? course[field].join(", ") : course[field]}
-                                  onChange={(e) =>
-                                    setCatalog((rows) =>
-                                      rows.map((row) =>
-                                        row.id !== course.id
-                                          ? row
-                                          : {
+                <div className="actions preview-controls">
+                  <div
+                    className="segments"
+                    role="tablist"
+                    aria-label={ar ? "نوع البيانات" : "Data type"}
+                  >
+                    {(["catalog", "timetable"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={previewTab === tab}
+                        aria-pressed={previewTab === tab}
+                        onClick={() => {
+                          setPreviewTab(tab);
+                          setPreviewSearch("");
+                          setPreviewMsg(null);
+                        }}
+                      >
+                        {tab === "catalog"
+                          ? `${ar ? "دليل المواد" : "Catalog"} (${catalog.length})`
+                          : `${ar ? "جدول الشعب" : "Timetable"} (${timetable.length})`}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    value={previewSearch}
+                    onChange={(e) => setPreviewSearch(e.target.value)}
+                    placeholder={
+                      previewTab === "catalog"
+                        ? ar
+                          ? "ابحث بالرمز أو الاسم أو الفئة..."
+                          : "Search by code, name, or category..."
+                        : ar
+                          ? "ابحث بالمادة أو الشعبة أو القاعة أو المدرس..."
+                          : "Search by course, section, room, or instructor..."
+                    }
+                    aria-label={ar ? "بحث في الجدول" : "Search table"}
+                  />
+                </div>
+                {previewTab === "catalog" ? (
+                  filteredCatalog.length ? (
+                    <div className="scroll admin-table">
+                      <table>
+                        <thead>
+                          <tr>
+                            {catalogHeaders.map((heading, i) => (
+                              <th key={i}>{heading}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredCatalog.map((course) => (
+                            <tr key={course.id}>
+                              {(
+                                [
+                                  "code",
+                                  "name",
+                                  "credits",
+                                  "category",
+                                  "prerequisites",
+                                  "equivalent_codes",
+                                ] as const
+                              ).map((field, fieldIdx) => (
+                                <td
+                                  key={field}
+                                  data-label={catalogHeaders[fieldIdx]}
+                                >
+                                  <input
+                                    type={field === "credits" ? "number" : "text"}
+                                    min={field === "credits" ? 0 : undefined}
+                                    max={field === "credits" ? 12 : undefined}
+                                    dir={
+                                      field === "name" ? "auto" : "ltr"
+                                    }
+                                    aria-label={catalogHeaders[fieldIdx]}
+                                    value={course[field] ?? ""}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setCatalog((rows) =>
+                                        rows.map((row) => {
+                                          if (row.id !== course.id) return row;
+                                          if (field === "credits") {
+                                            const n = Number(val);
+                                            return {
                                               ...row,
-                                              [field]: Array.isArray(row[field])
-                                                ? e.target.value.split(",").map((item) => item.trim()).filter(Boolean)
-                                                : field === "credits"
-                                                  ? Number(e.target.value)
-                                                  : e.target.value,
-                                            },
-                                      ),
+                                              credits: Number.isNaN(n) ? 0 : n,
+                                            };
+                                          }
+                                          if (field === "equivalent_codes") {
+                                            return {
+                                              ...row,
+                                              equivalent_codes: val,
+                                              notes: val,
+                                            };
+                                          }
+                                          return { ...row, [field]: val };
+                                        }),
+                                      );
+                                    }}
+                                  />
+                                </td>
+                              ))}
+                              <td>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCatalog((rows) =>
+                                      rows.filter((row) => row.id !== course.id),
                                     )
                                   }
-                                />
+                                >
+                                  {ar ? "حذف" : "Delete"}
+                                </button>
                               </td>
-                            ))}
-                            <td>
-                              <button type="button" onClick={() => setCatalog((rows) => rows.filter((row) => row.id !== course.id))}>
-                                {ar ? "حذف" : "Delete"}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        {["Course", "Section", "Days", "Start", "End", "Room", "Instructor", "Seats left", "Term", ""].map((heading, i) => (
-                          <th key={heading || i}>
-                            {ar
-                              ? ["المادة", "الشعبة", "الأيام", "البداية", "النهاية", "القاعة", "المدرس", "المقاعد المتاحة", "الفصل", ""][i]
-                              : heading}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {timetable
-                        .filter((section) =>
-                          [section.course_code, section.section_no, section.room, section.instructor, section.term]
-                            .join(" ")
-                            .toLowerCase()
-                            .includes(previewSearch.toLowerCase()),
-                        )
-                        .map((section) => (
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p>{empty}</p>
+                  )
+                ) : filteredTimetable.length ? (
+                  <div className="scroll admin-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          {timetableHeaders.map((heading, i) => (
+                            <th key={i}>{heading}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredTimetable.map((section) => (
                           <tr key={section.id}>
-                            {(["course_code", "section_no", "days", "start_time", "end_time", "room", "instructor", "seats_left", "term"] as const).map((field) => (
-                              <td key={field}>
+                            {(
+                              [
+                                "course_code",
+                                "section_no",
+                                "days",
+                                "start_time",
+                                "end_time",
+                                "room",
+                                "instructor",
+                                "seats_left",
+                                "term",
+                              ] as const
+                            ).map((field, fieldIdx) => (
+                              <td
+                                key={field}
+                                data-label={timetableHeaders[fieldIdx]}
+                              >
                                 <input
-                                  type={field === "seats_left" ? "number" : field.endsWith("time") ? "time" : "text"}
+                                  type={field === "seats_left" ? "number" : "text"}
                                   min={field === "seats_left" ? 0 : undefined}
+                                  placeholder={
+                                    field.endsWith("time") ? "09:30" : undefined
+                                  }
+                                  dir={
+                                    field === "instructor" ? "auto" : "ltr"
+                                  }
+                                  aria-label={timetableHeaders[fieldIdx]}
                                   value={section[field] ?? ""}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = e.target.value;
                                     setTimetable((rows) =>
                                       rows.map((row) =>
                                         row.id !== section.id
                                           ? row
-                                          : { ...row, [field]: field === "seats_left" ? (e.target.value ? Number(e.target.value) : null) : e.target.value },
+                                          : {
+                                              ...row,
+                                              [field]:
+                                                field === "seats_left"
+                                                  ? val === ""
+                                                    ? null
+                                                    : Number(val)
+                                                  : val,
+                                            },
                                       ),
-                                    )
-                                  }
+                                    );
+                                  }}
                                 />
                               </td>
                             ))}
                             <td>
-                              <button type="button" onClick={() => setTimetable((rows) => rows.filter((row) => row.id !== section.id))}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTimetable((rows) =>
+                                    rows.filter((row) => row.id !== section.id),
+                                  )
+                                }
+                              >
                                 {ar ? "حذف" : "Delete"}
                               </button>
                             </td>
                           </tr>
                         ))}
-                    </tbody>
-                  </table>
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p>{empty}</p>
+                )}
+                <div className="row">
+                  <div className="actions">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewSearch("");
+                        setPreviewMsg(null);
+                        if (previewTab === "catalog") {
+                          setCatalog((rows) => [
+                            ...rows,
+                            {
+                              id: -Date.now(),
+                              code: "",
+                              name: "",
+                              credits: 3,
+                              category: "required",
+                              prerequisites: "",
+                              equivalent_codes: "",
+                              notes: "",
+                            },
+                          ]);
+                        } else {
+                          setTimetable((rows) => [
+                            ...rows,
+                            {
+                              id: -Date.now(),
+                              course_code: "",
+                              section_no: "",
+                              days: "",
+                              start_time: "",
+                              end_time: "",
+                              room: "",
+                              instructor: "",
+                              seats_left: null,
+                              term: ds.term,
+                            },
+                          ]);
+                        }
+                      }}
+                    >
+                      {ar ? "+ إضافة صف" : "+ Add row"}
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          setPreviewMsg(null);
+                          const path = `/api/admin/datasets/${selectedDs}/${previewTab}`;
+                          if (previewTab === "catalog") {
+                            const res = await apiFetch<{
+                              count: number;
+                              courses: CatalogCourse[];
+                            }>(path, {
+                              method: "PUT",
+                              body: JSON.stringify({
+                                courses: catalog.map((c) => ({
+                                  ...c,
+                                  id: c.id > 0 ? c.id : undefined,
+                                  prerequisites: asText(c.prerequisites),
+                                  equivalent_codes: asText(c.equivalent_codes),
+                                  notes: asText(c.equivalent_codes),
+                                })),
+                              }),
+                            });
+                            setCatalog(
+                              (res.courses ?? []).map((course) => ({
+                                ...course,
+                                prerequisites: asText(course.prerequisites),
+                                equivalent_codes: asText(
+                                  course.equivalent_codes || course.notes,
+                                ),
+                                notes: asText(
+                                  course.notes || course.equivalent_codes,
+                                ),
+                              })),
+                            );
+                            setPreviewMsg({
+                              ok: true,
+                              text: ar
+                                ? `تم حفظ دليل المواد (${res.count} مادة)`
+                                : `Catalog saved (${res.count} courses)`,
+                            });
+                          } else {
+                            const res = await apiFetch<{
+                              count: number;
+                              sections: TimetableSection[];
+                            }>(path, {
+                              method: "PUT",
+                              body: JSON.stringify({
+                                sections: timetable.map((s) => ({
+                                  ...s,
+                                  id: s.id > 0 ? s.id : undefined,
+                                })),
+                              }),
+                            });
+                            setTimetable(res.sections ?? []);
+                            setPreviewMsg({
+                              ok: true,
+                              text: ar
+                                ? `تم حفظ جدول الشعب (${res.count} شعبة)`
+                                : `Timetable saved (${res.count} sections)`,
+                            });
+                          }
+                          await loadAll();
+                        })
+                      }
+                    >
+                      {ar ? "حفظ التغييرات" : "Save changes"}
+                    </button>
+                  </div>
+                  {previewMsg && <span role="status">{previewMsg.text}</span>}
                 </div>
-              )}
-              <div className="row">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (previewTab === "catalog") {
-                      setCatalog((rows) => [...rows, { id: -Date.now(), code: "", name: "", credits: 0, category: "", prerequisites: [], equivalent_codes: [] }]);
-                    } else {
-                      setTimetable((rows) => [...rows, { id: -Date.now(), course_code: "", section_no: "", days: "", start_time: "", end_time: "", room: "", instructor: "", seats_left: null, term: ds.term }]);
-                    }
-                  }}
-                >
-                  {ar ? "+ إضافة صف" : "+ Add row"}
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      const path = `/api/admin/datasets/${selectedDs}/${previewTab}`;
-                      await apiFetch(path, {
-                        method: "PUT",
-                        body: JSON.stringify(previewTab === "catalog" ? { courses: catalog } : { sections: timetable }),
-                      });
-                      setPreviewMsg({ ok: true, text: ar ? "تم حفظ التغييرات" : "Changes saved" });
-                    })
-                  }
-                >
-                  {ar ? "حفظ" : "Save"}
-                </button>
-                {previewMsg && <span role="status">{previewMsg.text}</span>}
-              </div>
-            </article>
-          )}
+              </article>
+            );
+          })()}
         </>
       )}
       {index === 1 && (

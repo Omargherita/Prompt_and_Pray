@@ -1053,3 +1053,35 @@ nav .short-name {
     flex-basis: 100%;
   }
 }
+.preview-editor .preview-controls {
+  justify-content: space-between;
+}
+.preview-editor .segments {
+  flex: 0 1 auto;
+}
+.admin-table table {
+  min-width: 920px;
+}
+.admin-table td:nth-child(3) {
+  width: auto;
+}
+.admin-table td input {
+  padding: 8px 12px;
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.admin-table td button {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  .scroll.admin-table td:nth-child(n) {
+    grid-row: auto;
+    grid-column: auto;
+  }
+  .scroll.admin-table td:last-child {
+    grid-column: 1 / -1;
+  }
+}
