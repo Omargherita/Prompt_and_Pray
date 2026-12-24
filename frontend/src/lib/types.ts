@@ -100,6 +100,7 @@ export interface StandingDetail {
   passed_plan_hours: number;
   exempt_hours: number;
   completed_hours: number;
+  completed_hours_without_remedial?: number;
   in_progress_hours: number;
   on_probation: boolean;
   standing: string;

@@ -119,6 +119,9 @@ export default function StudentPage() {
     StudyPlan["gpa_verification"] | null
   >(null);
   const [schedTurns, setSchedTurns] = useState<ScheduleTurn[]>([]);
+  const [activeResultTurnId, setActiveResultTurnId] = useState<string | null>(
+    null,
+  );
   const [schedLoading, setSchedLoading] = useState(false);
   const [schedErr, setSchedErr] = useState("");
   const schedFeedRef = useRef<HTMLDivElement>(null);
@@ -201,6 +204,7 @@ export default function StudentPage() {
     setLiveVerify(null);
     setPlans(pRes.plans);
     setSchedTurns([]);
+    setActiveResultTurnId(null);
     setWhatIfRes(null);
     const pending =
       pRes.plans.find((p) => p.status === "pending_confirmation") ?? null;
@@ -328,10 +332,11 @@ export default function StudentPage() {
           : ar
             ? "لم أجد جدولًا مطابقًا لكل الشروط. جرّب تخفيف شرط أو تعديل الساعات."
             : "No schedule matched all conditions. Try relaxing a constraint or adjusting credits.");
+      const assistantTurnId = `a-${res.id}-${Date.now()}`;
       setSchedTurns((prev) => [
         ...prev,
         {
-          id: `a-${res.id}-${Date.now()}`,
+          id: assistantTurnId,
           role: "assistant",
           text: replyText,
           result: res,
@@ -339,6 +344,7 @@ export default function StudentPage() {
           elapsedMs,
         },
       ]);
+      setActiveResultTurnId(assistantTurnId);
     } catch (err) {
       setSchedErr(errorText(err, lang));
     } finally {
@@ -545,52 +551,61 @@ export default function StudentPage() {
         setTab(tabs[i]);
       }}
     >
-      {st && (
-        <div className="metrics">
-          {[
-            cmp?.computed_gpa.toFixed(2) ?? "—",
-            st.completed_hours,
-            st.in_progress_hours,
-          ].map((n, i) => (
-            <div key={i}>
-              <div>
-                <small>
-                  {
-                    [
-                      t("gpa"),
-                      t("completedHours"),
-                      t("inProgressHours"),
-                    ][i]
-                  }
-                </small>
-                <strong>
-                  <Bidi>{n}</Bidi>
-                </strong>
+      {st && (() => {
+        const finishedNoRemedial =
+          st.completed_hours_without_remedial ?? st.passed_plan_hours;
+        const totalPlanHours = confirmedPlan?.plan_total_hours ?? 0;
+        const completedDisplay =
+          totalPlanHours > 0
+            ? `${finishedNoRemedial}/${totalPlanHours}`
+            : `${finishedNoRemedial}`;
+        return (
+          <div className="metrics">
+            {[
+              cmp?.computed_gpa.toFixed(2) ?? "—",
+              completedDisplay,
+              st.in_progress_hours,
+            ].map((n, i) => (
+              <div key={i}>
+                <div>
+                  <small>
+                    {
+                      [
+                        t("gpa"),
+                        t("completedHours"),
+                        t("inProgressHours"),
+                      ][i]
+                    }
+                  </small>
+                  <strong>
+                    <Bidi>{n}</Bidi>
+                  </strong>
+                </div>
+                {i === 0 ? (
+                  <svg
+                    className="gpa-ring"
+                    viewBox="0 0 40 40"
+                    aria-hidden="true"
+                  >
+                    <circle cx="20" cy="20" r="17" />
+                    <circle
+                      cx="20"
+                      cy="20"
+                      r="17"
+                      pathLength="100"
+                      strokeDasharray={`${(cmp?.computed_gpa ?? 0) * 25} 100`}
+                    />
+                  </svg>
+                ) : i === 1 ? (
+                  <CircleCheck />
+                ) : (
+                  <Clock3 />
+                )}
               </div>
-              {i === 0 ? (
-                <svg
-                  className="gpa-ring"
-                  viewBox="0 0 40 40"
-                  aria-hidden="true"
-                >
-                  <circle cx="20" cy="20" r="17" />
-                  <circle
-                    cx="20"
-                    cy="20"
-                    r="17"
-                    pathLength="100"
-                    strokeDasharray={`${(cmp?.computed_gpa ?? 0) * 25} 100`}
-                  />
-                </svg>
-              ) : i === 1 ? (
-                <CircleCheck />
-              ) : (
-                <Clock3 />
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        );
+      })()}
       {needsPlan && (
         <article className="stack">
           <p>
@@ -899,267 +914,320 @@ export default function StudentPage() {
           ))}
         </>
       )}
-      {tab === "schedule" && (
-        <article className="stack schedule-chat">
-          <div className="row">
-            <div>
-              <h2>{t("tabSchedule")}</h2>
-              {activeDataset && (
-                <small>
-                  {ar ? "الفصل النشط:" : "Active semester:"}{" "}
-                  {datasetLabel(activeDataset, lang)}
-                  {activeDataset.term && (
-                    <>
-                      {" · "}
-                      <Bidi>{activeDataset.term}</Bidi>
-                    </>
-                  )}
-                </small>
-              )}
-            </div>
-            {schedTurns.length > 0 && (
-              <button
-                type="button"
-                className="plain"
-                disabled={schedLoading}
-                onClick={() => {
-                  setSchedTurns([]);
-                  setSchedErr("");
-                }}
-              >
-                {ar ? "محادثة جديدة" : "New chat"}
-              </button>
-            )}
-          </div>
-          {scheduleLocked && (
-            <div className="stack">
-              <p role="status">
-                {uploading
-                  ? ar
-                    ? "جاري معالجة الخطة الدراسية..."
-                    : "Processing your study plan..."
-                  : pendingPlan
-                    ? ar
-                      ? "خُطتك الدراسية بانتظار المراجعة والتأكيد قبل طلب الجدول."
-                      : "Your study plan is awaiting review and confirmation before requesting a schedule."
-                    : ar
-                      ? "ارفع خطتك الدراسية وأكّد المواد أولًا قبل طلب الجدول."
-                      : "Upload and confirm your study plan first before requesting a schedule."}
-              </p>
-              <div className="actions">
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => setTab("plan")}
-                >
-                  {t("tabPlan")}
-                </button>
-              </div>
-            </div>
-          )}
-          <div
-            ref={schedFeedRef}
-            className="feed schedule-feed"
-            role="log"
-            aria-live="polite"
-          >
-            {!schedTurns.length && (
-              <p>
-                {ar
-                  ? "أخبرني كيف تريد جدولك هذا الفصل (عدد الساعات، الأيام الفارغة، أو أوقات المحاضرات) وسأساعدك خطوة بخطوة."
-                  : "Tell me how you want your schedule this semester (credits, off days, or preferred times) and we can refine it together."}
-              </p>
-            )}
-            {schedTurns.map((turn) => {
-              const res = turn.result;
-              const rankIdx = turn.selectedRank ?? 0;
-              const choice = res?.schedules[rankIdx];
-              return (
-                <div
-                  key={turn.id}
-                  className={
-                    turn.role === "user"
-                      ? "bubble mine"
-                      : "bubble schedule-reply"
-                  }
-                >
-                  <small>
-                    {turn.role === "user"
-                      ? t("roleStudent")
-                      : ar
-                        ? "المرشد الذكي"
-                        : "AI Advisor"}
-                    {turn.role === "assistant" && res?.ai_provider_used && (
-                      <>
-                        {" · "}
-                        <Bidi>{res.ai_provider_used}</Bidi>
-                      </>
-                    )}
-                    {turn.role === "assistant" &&
-                      res?.used_configured_ai != null && (
+      {tab === "schedule" && (() => {
+        const resultTurns = schedTurns.filter((turn) => Boolean(turn.result));
+        const activeResultTurn =
+          resultTurns.find((turn) => turn.id === activeResultTurnId) ??
+          resultTurns[resultTurns.length - 1] ??
+          null;
+        const activeRes = activeResultTurn?.result;
+        const activeRankIdx = activeResultTurn?.selectedRank ?? 0;
+        const activeChoice = activeRes?.schedules[activeRankIdx];
+        return (
+          <>
+            <article className="stack schedule-chat">
+              <div className="row">
+                <div>
+                  <h2>{t("tabSchedule")}</h2>
+                  {activeDataset && (
+                    <small>
+                      {ar ? "الفصل النشط:" : "Active semester:"}{" "}
+                      {datasetLabel(activeDataset, lang)}
+                      {activeDataset.term && (
                         <>
                           {" · "}
-                          {res.used_configured_ai
-                            ? ar
-                              ? "رد ذكاء اصطناعي مرتبط بالخطة"
-                              : "Plan-grounded AI"
-                            : ar
-                              ? "محرك القواعد الحتمي"
-                              : "Deterministic rules engine"}
+                          <Bidi>{activeDataset.term}</Bidi>
                         </>
                       )}
-                    {turn.role === "assistant" && turn.elapsedMs != null && (
+                    </small>
+                  )}
+                </div>
+                {schedTurns.length > 0 && (
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={schedLoading}
+                    onClick={() => {
+                      setSchedTurns([]);
+                      setActiveResultTurnId(null);
+                      setSchedErr("");
+                    }}
+                  >
+                    {ar ? "محادثة جديدة" : "New chat"}
+                  </button>
+                )}
+              </div>
+              {scheduleLocked && (
+                <div className="stack">
+                  <p role="status">
+                    {uploading
+                      ? ar
+                        ? "جاري معالجة الخطة الدراسية..."
+                        : "Processing your study plan..."
+                      : pendingPlan
+                        ? ar
+                          ? "خُطتك الدراسية بانتظار المراجعة والتأكيد قبل طلب الجدول."
+                          : "Your study plan is awaiting review and confirmation before requesting a schedule."
+                        : ar
+                          ? "ارفع خطتك الدراسية وأكّد المواد أولًا قبل طلب الجدول."
+                          : "Upload and confirm your study plan first before requesting a schedule."}
+                  </p>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => setTab("plan")}
+                    >
+                      {t("tabPlan")}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div
+                ref={schedFeedRef}
+                className="feed schedule-feed"
+                role="log"
+                aria-live="polite"
+              >
+                {!schedTurns.length && (
+                  <p>
+                    {ar
+                      ? "أخبرني كيف تريد جدولك هذا الفصل (عدد الساعات، الأيام الفارغة، أو أوقات المحاضرات) وسأساعدك خطوة بخطوة."
+                      : "Tell me how you want your schedule this semester (credits, off days, or preferred times) and we can refine it together."}
+                  </p>
+                )}
+                {schedTurns.map((turn) => {
+                  const res = turn.result;
+                  return (
+                    <div
+                      key={turn.id}
+                      className={
+                        turn.role === "user"
+                          ? "bubble mine"
+                          : "bubble schedule-reply"
+                      }
+                    >
+                      <small>
+                        {turn.role === "user"
+                          ? t("roleStudent")
+                          : ar
+                            ? "المرشد الذكي"
+                            : "AI Advisor"}
+                        {turn.role === "assistant" && res?.ai_provider_used && (
+                          <>
+                            {" · "}
+                            <Bidi>{res.ai_provider_used}</Bidi>
+                          </>
+                        )}
+                        {turn.role === "assistant" &&
+                          res?.used_configured_ai != null && (
+                            <>
+                              {" · "}
+                              {res.used_configured_ai
+                                ? ar
+                                  ? "رد ذكاء اصطناعي مرتبط بالخطة"
+                                  : "Plan-grounded AI"
+                                : ar
+                                  ? "محرك القواعد الحتمي"
+                                  : "Deterministic rules engine"}
+                            </>
+                          )}
+                        {turn.role === "assistant" && turn.elapsedMs != null && (
+                          <>
+                            {" · "}
+                            <Bidi>
+                              {turn.elapsedMs >= 1000
+                                ? `${(turn.elapsedMs / 1000).toFixed(1)}s`
+                                : `${turn.elapsedMs}ms`}
+                            </Bidi>
+                          </>
+                        )}
+                      </small>
+                      <p dir="auto">{turn.text}</p>
+                      {turn.role === "assistant" &&
+                        res &&
+                        resultTurns.length > 1 && (
+                          <div className="actions">
+                            <button
+                              type="button"
+                              aria-pressed={activeResultTurn?.id === turn.id}
+                              onClick={() => setActiveResultTurnId(turn.id)}
+                            >
+                              {ar
+                                ? `عرض نتائج هذا الرد (${res.schedules.length})`
+                                : `View results below (${res.schedules.length})`}
+                            </button>
+                          </div>
+                        )}
+                    </div>
+                  );
+                })}
+                {schedLoading && (
+                  <div className="bubble">
+                    <small role="status">
+                      {ar
+                        ? "جارٍ بناء الجدول والتفكير…"
+                        : "Building your schedule…"}
+                    </small>
+                  </div>
+                )}
+              </div>
+              {schedErr && (
+                <p role="alert" dir="auto">
+                  {schedErr}
+                </p>
+              )}
+              <form
+                className="stack schedule-composer"
+                onSubmit={runBuildSchedule}
+              >
+                <div className="actions">
+                  <textarea
+                    rows={2}
+                    required
+                    disabled={schedLoading || scheduleLocked}
+                    aria-label={ar ? "طلب الجدول" : "Schedule request"}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        runBuildSchedule();
+                      }
+                    }}
+                    placeholder={
+                      uploading
+                        ? ar
+                          ? "جاري معالجة الخطة الدراسية..."
+                          : "Processing your study plan..."
+                        : scheduleLocked
+                          ? ar
+                            ? "أكّد خطتك الدراسية أولًا لتفعيل المحادثة."
+                            : "Confirm your study plan first to enable chat."
+                          : schedTurns.length
+                            ? ar
+                              ? "اطلب تعديلاً (مثلاً: خفف الساعات أو غير يوم الإجازة)..."
+                              : "Ask for a change (e.g., fewer credits or a different day off)..."
+                            : ar
+                              ? "اكتب تفضيلاتك للجدول أو اختر من الاقتراحات بالأسفل..."
+                              : "Describe your schedule preferences, or tap a suggestion below..."
+                    }
+                    dir="auto"
+                  />
+                  <button
+                    className="primary"
+                    aria-label={t("buildScheduleBtn")}
+                    disabled={schedLoading || scheduleLocked || !prompt.trim()}
+                  >
+                    <ArrowUp aria-hidden="true" />
+                  </button>
+                </div>
+                <div
+                  className="actions"
+                  role="group"
+                  aria-label={ar ? "اقتراحات سريعة" : "Quick suggestions"}
+                >
+                  {scheduleChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={schedLoading || scheduleLocked}
+                      onClick={() => appendPromptChip(chip.text)}
+                    >
+                      + {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </form>
+            </article>
+            {activeResultTurn && activeRes && (
+              <article className="stack schedule-results">
+                <div className="row">
+                  <h2>{ar ? "الجداول المقترحة" : "Suggested schedules"}</h2>
+                  <small>
+                    {ar
+                      ? `${activeRes.schedules.length} خيارات`
+                      : `${activeRes.schedules.length} options`}
+                    {activeResultTurn.elapsedMs != null && (
                       <>
                         {" · "}
                         <Bidi>
-                          {turn.elapsedMs >= 1000
-                            ? `${(turn.elapsedMs / 1000).toFixed(1)}s`
-                            : `${turn.elapsedMs}ms`}
+                          {activeResultTurn.elapsedMs >= 1000
+                            ? `${(activeResultTurn.elapsedMs / 1000).toFixed(1)}s`
+                            : `${activeResultTurn.elapsedMs}ms`}
                         </Bidi>
                       </>
                     )}
                   </small>
-                  <p dir="auto">{turn.text}</p>
-                  {res && (
-                    <div className="stack schedule-turn-body">
-                      {res.intent.understood_items.length > 0 && (
-                        <details>
-                          <summary>
-                            {t("understoodTitle")} (
-                            {res.intent.understood_items.length})
-                          </summary>
-                          {res.intent.understood_items.map((x, i) => (
-                            <p key={i}>
-                              <em>{t(x.kind)}</em>{" "}
-                              {ar ? x.text_ar : x.text_en}
-                            </p>
-                          ))}
-                        </details>
-                      )}
-                      {res.intent.injection_flags.length > 0 && (
-                        <p className="warning">
-                          {ar
-                            ? res.intent.injection_notice_ar
-                            : res.intent.injection_notice_en}
-                        </p>
-                      )}
-                      {res.schedules.length > 0 && (
-                        <>
-                          <div className="actions">
-                            {res.schedules.map((s, i) => (
-                              <button
-                                key={s.rank}
-                                type="button"
-                                aria-pressed={i === rankIdx}
-                                onClick={() =>
-                                  setSchedTurns((prev) =>
-                                    prev.map((item) =>
-                                      item.id === turn.id
-                                        ? { ...item, selectedRank: i }
-                                        : item,
-                                    ),
-                                  )
-                                }
-                              >
-                                {ar ? "جدول" : "Option"} {s.rank} ·{" "}
-                                {s.total_credits} {ar ? "ساعة" : "cr"}
-                                {s.campus_days_count != null && (
-                                  <>
-                                    {" · "}
-                                    {s.campus_days_count}{" "}
-                                    {ar ? "أيام" : "days"}
-                                  </>
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                          {choice && (
-                            <WeeklyTimetable
-                              key={`${turn.id}-${rankIdx}`}
-                              sections={choice.sections}
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
                 </div>
-              );
-            })}
-            {schedLoading && (
-              <div className="bubble">
-                <small role="status">
-                  {ar ? "جارٍ بناء الجدول والتفكير…" : "Building your schedule…"}
-                </small>
-              </div>
+                {activeRes.intent.understood_items.length > 0 && (
+                  <details open>
+                    <summary>
+                      {t("understoodTitle")} (
+                      {activeRes.intent.understood_items.length})
+                    </summary>
+                    {activeRes.intent.understood_items.map((x, i) => (
+                      <p key={i}>
+                        <em>{t(x.kind)}</em> {ar ? x.text_ar : x.text_en}
+                      </p>
+                    ))}
+                  </details>
+                )}
+                {activeRes.intent.injection_flags.length > 0 && (
+                  <p className="warning">
+                    {ar
+                      ? activeRes.intent.injection_notice_ar
+                      : activeRes.intent.injection_notice_en}
+                  </p>
+                )}
+                {activeRes.schedules.length > 0 ? (
+                  <>
+                    <div className="actions">
+                      {activeRes.schedules.map((s, i) => (
+                        <button
+                          key={s.rank}
+                          type="button"
+                          aria-pressed={i === activeRankIdx}
+                          onClick={() =>
+                            setSchedTurns((prev) =>
+                              prev.map((item) =>
+                                item.id === activeResultTurn.id
+                                  ? { ...item, selectedRank: i }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          {ar ? "جدول" : "Option"} {s.rank} · {s.total_credits}{" "}
+                          {ar ? "ساعة" : "cr"}
+                          {s.campus_days_count != null && (
+                            <>
+                              {" · "}
+                              {s.campus_days_count} {ar ? "أيام" : "days"}
+                            </>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                    {activeChoice && (
+                      <WeeklyTimetable
+                        key={`${activeResultTurn.id}-${activeRankIdx}`}
+                        sections={activeChoice.sections}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <p>
+                    {ar
+                      ? "لا يوجد جدول مطابق لكل الشروط. جرّب تخفيف شرط أو تعديل الساعات من المحادثة أعلاه."
+                      : "No matching schedule. Try relaxing a constraint or adjusting credits in the chat above."}
+                  </p>
+                )}
+              </article>
             )}
-          </div>
-          {schedErr && (
-            <p role="alert" dir="auto">
-              {schedErr}
-            </p>
-          )}
-          <form className="stack schedule-composer" onSubmit={runBuildSchedule}>
-            <div className="actions">
-              <textarea
-                rows={2}
-                required
-                disabled={schedLoading || scheduleLocked}
-                aria-label={ar ? "طلب الجدول" : "Schedule request"}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    runBuildSchedule();
-                  }
-                }}
-                placeholder={
-                  uploading
-                    ? ar
-                      ? "جاري معالجة الخطة الدراسية..."
-                      : "Processing your study plan..."
-                    : scheduleLocked
-                      ? ar
-                        ? "أكّد خطتك الدراسية أولًا لتفعيل المحادثة."
-                        : "Confirm your study plan first to enable chat."
-                      : schedTurns.length
-                        ? ar
-                          ? "اطلب تعديلاً (مثلاً: خفف الساعات أو غير يوم الإجازة)..."
-                          : "Ask for a change (e.g., fewer credits or a different day off)..."
-                        : ar
-                          ? "اكتب تفضيلاتك للجدول أو اختر من الاقتراحات بالأسفل..."
-                          : "Describe your schedule preferences, or tap a suggestion below..."
-                }
-                dir="auto"
-              />
-              <button
-                className="primary"
-                aria-label={t("buildScheduleBtn")}
-                disabled={schedLoading || scheduleLocked || !prompt.trim()}
-              >
-                <ArrowUp aria-hidden="true" />
-              </button>
-            </div>
-            <div
-              className="actions"
-              role="group"
-              aria-label={ar ? "اقتراحات سريعة" : "Quick suggestions"}
-            >
-              {scheduleChips.map((chip) => (
-                <button
-                  key={chip.label}
-                  type="button"
-                  disabled={schedLoading || scheduleLocked}
-                  onClick={() => appendPromptChip(chip.text)}
-                >
-                  + {chip.label}
-                </button>
-              ))}
-            </div>
-          </form>
-        </article>
-      )}
+          </>
+        );
+      })()}
       {tab === "whatif" && !needsPlan && (
         <article className="stack">
           <form className="stack" onSubmit={(e) => run(() => runWhatIf(e))}>
