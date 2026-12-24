@@ -63,7 +63,7 @@ class CreateDatasetRequest(BaseModel):
 
 
 class UpdateAiConfigRequest(BaseModel):
-    mode: str = "local_binary"
+    mode: str = "cli_agent"
     cli_binary: str = "codex"
     model: str = ""
     base_url: str = ""
@@ -600,12 +600,12 @@ def get_admin_ai_config(admin: dict = Depends(require_admin)):
 @router.put("/ai-config")
 def update_admin_ai_config(body: UpdateAiConfigRequest, admin: dict = Depends(require_admin)):
     """Update AI provider/CLI agent configuration with Fernet-encrypted key retention."""
-    mode_clean = (body.mode or "local_binary").strip().lower()
+    mode_clean = (body.mode or "cli_agent").strip().lower()
     if mode_clean not in ALLOWED_AI_MODES:
         raise_bilingual_error(
             400,
-            f"Unsupported AI mode '{mode_clean}'. Allowed modes: local_binary, cli_agent, gemini, claude, codex.",
-            f"وضع الذكاء الاصطناعي '{mode_clean}' غير مدعوم. الأوضاع المتاحة: local_binary، cli_agent، gemini، claude، codex.",
+            f"Unsupported AI mode '{mode_clean}'. Allowed modes: cli_agent, local_binary, gemini, claude, codex.",
+            f"وضع الذكاء الاصطناعي '{mode_clean}' غير مدعوم. الأوضاع المتاحة: cli_agent، local_binary، gemini، claude، codex.",
             code="invalid_ai_mode",
         )
     cli_clean = (body.cli_binary or "codex").strip().lower()
@@ -653,8 +653,8 @@ def list_admin_ai_models(body: FetchAiModelsRequest | None = None, admin: dict =
         if mode_clean not in ALLOWED_AI_MODES:
             raise_bilingual_error(
                 400,
-                f"Unsupported AI mode '{mode_clean}'. Allowed modes: local_binary, cli_agent, gemini, claude, codex.",
-                f"وضع الذكاء الاصطناعي '{mode_clean}' غير مدعوم. الأوضاع المتاحة: local_binary، cli_agent، gemini، claude، codex.",
+                f"Unsupported AI mode '{mode_clean}'. Allowed modes: cli_agent, local_binary, gemini, claude, codex.",
+                f"وضع الذكاء الاصطناعي '{mode_clean}' غير مدعوم. الأوضاع المتاحة: cli_agent، local_binary، gemini، claude، codex.",
                 code="invalid_ai_mode",
             )
     if req.cli_binary is not None and req.cli_binary.strip():

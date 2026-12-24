@@ -443,7 +443,7 @@ def fetch_available_ai_models(
 ) -> dict[str, Any]:
     """Fetch available models for the selected AI provider or local CLI agent (5s timeout, safe fallback)."""
     stored = get_ai_settings(conn, include_secret=True)
-    eff_mode = (mode or stored["mode"] or "local_binary").strip().lower()
+    eff_mode = (mode or stored["mode"] or "cli_agent").strip().lower()
     eff_cli = (cli_binary or stored["cli_binary"] or "codex").strip().lower()
     eff_key = (api_key if (api_key is not None and api_key.strip()) else str(stored.get("api_key") or "")).strip()
     eff_base = (base_url if (base_url is not None and base_url.strip()) else str(stored.get("base_url") or "")).strip()
