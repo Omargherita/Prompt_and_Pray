@@ -30,6 +30,9 @@ def load_catalog_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], list[str]]
     if not reader.fieldnames:
         raise ValueError("Catalog CSV has no header row.")
     fields = {f.strip().lower() for f in reader.fieldnames if f}
+    # Guard against timetable CSV passed directly into catalog loader
+    if "section" in fields and ("days" in fields or ("start" in fields and "end" in fields)):
+        raise ValueError("Uploaded file looks like a timetable, not a course catalog.")
     required = {"code", "name", "credits"}
     if not required.issubset(fields):
         raise ValueError(f"Catalog CSV missing required columns: {sorted(required - fields)}")
@@ -86,12 +89,12 @@ def load_timetable_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], bool, li
     if not reader.fieldnames:
         raise ValueError("Timetable CSV has no header row.")
     fields = {f.strip().lower() for f in reader.fieldnames if f}
-    required = {"code", "section"}
-    if not required.issubset(fields):
-        raise ValueError(f"Timetable CSV missing required columns: {sorted(required - fields)}")
     # Guard against catalog CSV uploaded into timetable slot
     if "prerequisites" in fields and "days" not in fields and "section" not in fields:
         raise ValueError("Uploaded file looks like a course catalog, not a timetable.")
+    required = {"code", "section"}
+    if not required.issubset(fields):
+        raise ValueError(f"Timetable CSV missing required columns: {sorted(required - fields)}")
 
     has_seats = "seats" in fields
     rows: list[dict[str, Any]] = []
