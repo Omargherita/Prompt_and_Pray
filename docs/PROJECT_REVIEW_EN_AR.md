@@ -70,9 +70,9 @@ Course registration at Jordanian universities is stressful, error-prone, and opa
 
 ## 4. Verification & Proof Points | التحقق والنتائج
 
-- **Automated Backend Suite**: `88 passed, 6 skipped (tesseract tessdata optional), 0 failed` covering rules `R1–R11`, security/OWASP traps, prompt-injection defense, bilingual errors, semester types, campus-day minimization, XOR auth, AI model fetching, and real HU PDF parsing.
+- **Automated Backend Suite**: `89 passed, 6 skipped (tesseract tessdata optional), 0 failed` covering rules `R1–R11`, security/OWASP traps, prompt-injection defense, bilingual errors, semester types, campus-day minimization, XOR auth, AI model fetching, and real HU PDF parsing (`~64 ms` on `report.pdf`, automatic `>1600px` phone-photo downscaling before OCR).
 - **Real HU Study-Plan Benchmark (`report.pdf`)**: Parsed all **43** taken/in-progress/exempted courses across multi-page 2-column Arabic layout with **0 unknown grades**, **`3.60 == 3.60` GPA (`0.00` delta)**, and **`91 == 91` completed hours (`0` delta)** under `jordan_4_0`.
-- **Frontend Quality**: `oxlint` **0 warnings / 0 errors**, `next build` passing cleanly, responsive AR (RTL) & EN (LTR) verified from `320px` to `1280px`.
+- **Frontend Quality**: `oxlint` **0 warnings / 0 errors**, `next build` passing cleanly, responsive AR (RTL) & EN (LTR) verified from `320px` to `1280px`, zero native browser `window.confirm`/`alert` dialogs (reusable Tactile Minimalism `ConfirmModal`), strict plan-upload confirmation gate before Schedule Builder chat, detailed bilingual error banners, and hydration-safe root layout.
 
 ---
 
