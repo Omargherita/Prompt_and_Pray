@@ -14,7 +14,7 @@ _DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u06
 _WHITESPACE_RE = re.compile(r"\s+")
 _PUNCT_RE = re.compile(r"[^\w\s\u0600-\u06FF]", re.UNICODE)
 
-# Grade points according to Article 15 (A+ treated as 4.0 to match report-sample)
+# Grade points according to Northfield Article 15 (default for official hackathon benchmarks)
 GRADE_POINTS: dict[str, float] = {
     "A+": 4.0,
     "A": 4.0,
@@ -29,6 +29,56 @@ GRADE_POINTS: dict[str, float] = {
     "D": 1.0,
     "F": 0.0,
 }
+
+# Quarter-step Jordanian 4.0 scale (from user-provided regulation table)
+JORDAN_GRADE_POINTS: dict[str, float] = {
+    "A+": 4.00,
+    "A": 3.75,
+    "A-": 3.50,
+    "B+": 3.25,
+    "B": 3.00,
+    "B-": 2.75,
+    "C+": 2.50,
+    "C": 2.25,
+    "C-": 2.00,
+    "D+": 1.75,
+    "D": 1.50,
+    "F": 0.00,
+}
+
+GRADING_SCALES: dict[str, dict[str, float]] = {
+    "northfield_4_0": GRADE_POINTS,
+    "jordan_4_0": JORDAN_GRADE_POINTS,
+}
+
+
+def is_remedial_99(code: str | None, name: str | None = "", bucket: str | None = "") -> bool:
+    """Detect remedial / placement / '99' courses excluded from official GPA."""
+    c = normalize_digits(str(code or "")).strip()
+    n = normalize_arabic(str(name or ""))
+    b = normalize_arabic(str(bucket or ""))
+    if b in {"remedial", "الاستدراكي", "استدراكي", "المواد الاستدراكيه"}:
+        return True
+    if c.endswith(("099", "098", "096", "1099", "1098")):
+        return True
+    if any(k in n for k in ["استدراكي", "استدراكيه", "امتحان مستوي", "remedial", "placement"]):
+        return True
+    return False
+
+
+def detect_style_and_dialect(text: str) -> str:
+    """Detect user's register/dialect: 'jordanian_casual' | 'arabic_formal' | 'english_formal'."""
+    if not text or not is_rtl_text(text):
+        return "english_formal"
+    norm = normalize_arabic(text)
+    jordanian_markers = [
+        "بدي", "ما بدي", "مابدي", "هالفصل", "فاضي", "بتقدر", "بقدر",
+        "ايش", "شو", "ليش", "وين", "مش", "هسا", "هيك", "يزبط", "بزبط",
+        "اشرحلي", "اعطيني", "سجلني", "خليني", "يعني", "بلاش", "عادي",
+    ]
+    if any(m in norm for m in jordanian_markers):
+        return "jordanian_casual"
+    return "arabic_formal"
 
 # Passing grades >= D (Art. 6)
 PASSING_GRADES = {"A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "P"}

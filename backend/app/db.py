@@ -229,6 +229,12 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS outbound_ai_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER,
@@ -268,6 +274,23 @@ def init_db() -> None:
         conn.executescript(SCHEMA_SQL)
 
 
+_AUDIT_REDACT_KEYS = {
+    "password", "password_hash", "token", "access_token", "api_key",
+    "secret", "jwt_secret", "full_name", "university_id", "email", "student_name",
+}
+
+
+def _redact_audit(val: Any) -> Any:
+    if isinstance(val, dict):
+        return {
+            k: ("[REDACTED]" if k.lower() in _AUDIT_REDACT_KEYS else _redact_audit(v))
+            for k, v in val.items()
+        }
+    if isinstance(val, list):
+        return [_redact_audit(x) for x in val]
+    return val
+
+
 def log_audit(
     conn: sqlite3.Connection,
     *,
@@ -279,6 +302,7 @@ def log_audit(
     status: str = "ok",
     detail: dict[str, Any] | None = None,
 ) -> None:
+    safe_detail = _redact_audit(detail or {})
     conn.execute(
         """
         INSERT INTO audit_logs (actor_id, actor_role, action, resource_type, resource_id, status, detail_json, created_at)
@@ -291,7 +315,7 @@ def log_audit(
             resource_type,
             str(resource_id),
             status,
-            json.dumps(detail or {}, ensure_ascii=False),
+            json.dumps(safe_detail, ensure_ascii=False),
             utc_now(),
         ),
     )

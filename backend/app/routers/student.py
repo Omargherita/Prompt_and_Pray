@@ -13,7 +13,7 @@ from ..config import settings
 from ..db import db_session, log_audit, utc_now
 from ..plan_parser import parse_study_plan_file, save_redacted_preview
 from ..rag import load_articles_map, retrieve_guide
-from ..rules import compute_academic_standing, evaluate_course_eligibility
+from ..rules import compute_academic_standing, evaluate_course_eligibility, verify_gpa_anti_tampering
 from ..scheduler import generate_schedules
 from ..security import enforce_student_ownership, get_current_user, require_student, safe_sha256
 from ..validator import validate_upload
@@ -50,6 +50,14 @@ def _load_plan_full(conn, plan_row: Any) -> dict[str, Any]:
     ]
     plan["courses"] = courses
     plan["standing_detail"] = compute_academic_standing(courses)
+    plan["gpa_verification"] = verify_gpa_anti_tampering(
+        plan_courses=courses,
+        printed_gpa=plan.get("printed_gpa"),
+        printed_hours=plan.get("printed_hours"),
+        grading_scale="northfield_4_0",
+        gpa_tolerance=0.01,
+        hours_tolerance=0,
+    )
     return plan
 
 
@@ -170,15 +178,26 @@ async def upload_study_plan(
         )
         standing = compute_academic_standing(parsed["courses"])
 
-        # Discrepancy check between printed and calculated GPA / hours (edge case #3)
+        # Anti-tampering GPA verification (OWASP A08:2025) — reject printed value on >0.01 GPA or >=1 hr delta
+        verifier = verify_gpa_anti_tampering(
+            plan_courses=parsed["courses"],
+            printed_gpa=parsed["printed_gpa"],
+            printed_hours=parsed["printed_hours"],
+            grading_scale="northfield_4_0",
+            gpa_tolerance=0.01,
+            hours_tolerance=0,
+        )
         questions = list(parsed["questions"])
-        if parsed["printed_gpa"] is not None and abs(float(parsed["printed_gpa"]) - float(standing["gpa"])) > 0.03:
-            questions.append(
-                f"GPA discrepancy: plan prints {parsed['printed_gpa']}, but calculated GPA from parsed rows is {standing['gpa']}. Please review rows before confirming."
-            )
-        if parsed["printed_hours"] is not None and int(parsed["printed_hours"]) != int(standing["completed_hours"]):
-            questions.append(
-                f"Credit-hours discrepancy: plan prints {parsed['printed_hours']} completed hrs, while calculated is {standing['completed_hours']} ({standing['passed_plan_hours']} passed + {standing['exempt_hours']} exempt). Please verify."
+        if verifier["status"] == "suspected_tampering_or_ocr_error":
+            questions.append(verifier["summary_en"])
+            log_audit(
+                conn, actor_id=student["id"], actor_role="student",
+                action="suspected_gpa_tampering", resource_type="study_plan",
+                status="alert",
+                detail={
+                    "gpa_delta": verifier["comparison"]["gpa_delta"],
+                    "hours_delta": verifier["comparison"]["hours_delta"],
+                },
             )
         all_injections = sorted(set((validation.get("injection_flags") or []) + (parsed.get("injection_flags") or [])))
         if all_injections:
@@ -332,6 +351,27 @@ def confirm_study_plan(plan_id: int, body: ConfirmPlanRequest, student: dict = D
         log_audit(conn, actor_id=student["id"], actor_role="student", action="confirm_study_plan", resource_type="study_plan", resource_id=str(plan_id))
         updated = conn.execute("SELECT * FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
         return {"plan": _load_plan_full(conn, updated)}
+
+
+@router.get("/plans/{plan_id}/verify-gpa")
+def verify_plan_gpa(plan_id: int, scale: str = "northfield_4_0", user: dict = Depends(get_current_user)):
+    """Deterministic Anti-Tampering GPA Verifier with dual scale support (northfield_4_0 | jordan_4_0)."""
+    if scale not in {"northfield_4_0", "jordan_4_0"}:
+        raise HTTPException(status_code=400, detail="scale must be 'northfield_4_0' or 'jordan_4_0'")
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM study_plans WHERE id = ? AND status != 'deleted'", (plan_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        enforce_student_ownership(user, int(row["student_id"]), "study_plan_verify", plan_id)
+        courses = [dict(r) for r in conn.execute("SELECT * FROM plan_courses WHERE plan_id = ? ORDER BY id ASC", (plan_id,)).fetchall()]
+    return verify_gpa_anti_tampering(
+        plan_courses=courses,
+        printed_gpa=row["printed_gpa"],
+        printed_hours=row["printed_hours"],
+        grading_scale=scale,
+        gpa_tolerance=0.01,
+        hours_tolerance=0,
+    )
 
 
 @router.delete("/plans/{plan_id}")

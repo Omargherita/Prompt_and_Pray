@@ -96,6 +96,42 @@ export interface StandingDetail {
   max_hard_courses: number;
 }
 
+export interface GpaVerification {
+  status: "verified" | "suspected_tampering_or_ocr_error" | "no_printed_baseline";
+  trust_printed_values: boolean;
+  gpa_mismatch: boolean;
+  hours_mismatch: boolean;
+  gpa_tolerance: number;
+  summary_ar: string;
+  summary_en: string;
+  comparison: {
+    printed_gpa: number | null;
+    computed_gpa: number;
+    gpa_delta: number | null;
+    printed_hours: number | null;
+    computed_hours_with_exempt: number;
+    computed_hours_plan_only: number;
+    remedial_99_hours: number;
+    hours_delta: number | null;
+  };
+  dual_scale_comparison: {
+    active_scale: "northfield_4_0" | "jordan_4_0";
+    northfield_4_0: number;
+    jordan_4_0: number;
+    delta_between_scales: number;
+  };
+  excluded_breakdown: {
+    code: string;
+    name: string;
+    credits: number;
+    grade: string;
+    category: string;
+    article: number;
+    reason_ar: string;
+    reason_en: string;
+  }[];
+}
+
 export interface StudyPlan {
   id: number;
   student_id: number;
@@ -119,6 +155,7 @@ export interface StudyPlan {
   injection_flags: string[];
   courses: PlanCourse[];
   standing_detail: StandingDetail;
+  gpa_verification?: GpaVerification;
   created_at: string;
   confirmed_at: string | null;
 }

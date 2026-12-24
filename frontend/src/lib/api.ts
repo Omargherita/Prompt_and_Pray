@@ -43,7 +43,9 @@ export async function apiFetch<T = unknown>(
 
 export function getWsUrl(sessionId: number): string {
   if (typeof window === "undefined") return "";
-  const base = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-  const wsBase = base.replace(/^http/, "ws");
-  return `${wsBase}/ws/chat/${sessionId}`;
+  if (process.env.NEXT_PUBLIC_API_URL && window.location.hostname === "localhost") {
+    return `${process.env.NEXT_PUBLIC_API_URL.replace(/^http/, "ws")}/ws/chat/${sessionId}`;
+  }
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${window.location.hostname}:8000/ws/chat/${sessionId}`;
 }

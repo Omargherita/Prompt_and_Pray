@@ -3,7 +3,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .arabic import GRADE_POINTS, PASSING_GRADES, REPEATABLE_GRADES, normalize_arabic, parse_term_key
+from .arabic import (
+    GRADE_POINTS,
+    GRADING_SCALES,
+    PASSING_GRADES,
+    REPEATABLE_GRADES,
+    is_remedial_99,
+    normalize_arabic,
+    parse_term_key,
+)
 from .data_loader import find_same_name_different_code
 
 DAY_ORDER = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
@@ -52,15 +60,20 @@ def split_codes(raw: str | None) -> list[str]:
     return [tok.strip() for tok in re.split(r"[|;,/\s]+", raw.strip()) if tok.strip()]
 
 
-def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, Any]:
+def compute_academic_standing(
+    plan_courses: list[dict[str, Any]],
+    grading_scale: str = "northfield_4_0",
+) -> dict[str, Any]:
     """Deterministically compute GPA, completed hours, and probation status per Art. 5, 12, 13, 14, 15.
 
+    - Supports 'northfield_4_0' (Art. 15, default) and 'jordan_4_0' (quarter-step table).
+    - Remedial/'99' courses are ALWAYS excluded from GPA calculation (hours tracked separately).
     - Art. 12: Repeated courses use only the latest graded attempt in GPA and count credits once.
     - Art. 13/14: W and I do not count in GPA or completed hours.
     - In-progress ('تدرس') counts in neither GPA nor completed hours.
     - 'retaking_failed' ('تدرس/هـ') counts as F (0.0) in GPA to reflect prior fail while being retaken.
-    - Exempt remedial courses ('معفى') count toward total completed hours when flagged include_in_kb, never GPA.
     """
+    points_map = GRADING_SCALES.get(grading_scale, GRADE_POINTS)
     ordered = sorted(
         enumerate(plan_courses),
         key=lambda pair: (parse_term_key(pair[1].get("term", "")), pair[0]),
@@ -68,10 +81,13 @@ def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, A
 
     latest_by_code: dict[str, dict[str, Any]] = {}
     exempt_hours = 0
+    remedial_99_hours = 0
+    remedial_99_codes: list[str] = []
     in_progress_hours = 0
     in_progress_codes: set[str] = set()
     retaking_failed_codes: set[str] = set()
     attempts_history: dict[str, list[dict[str, Any]]] = {}
+    excluded_breakdown: list[dict[str, Any]] = []
 
     for _, row in ordered:
         if not row.get("include_in_kb", 1):
@@ -79,20 +95,53 @@ def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, A
         code = (row.get("catalog_code") or row.get("raw_code") or "").strip()
         if not code:
             continue
+        name = str(row.get("name") or "")
+        bucket = str(row.get("bucket") or "")
         status = row.get("status", "unknown")
         grade = (row.get("grade") or "").strip().upper()
         credits = int(row.get("credits") or 0)
+        is_rem = is_remedial_99(code, name, bucket)
 
         attempts_history.setdefault(code, []).append(
             {"term": row.get("term", ""), "grade": grade, "status": status, "credits": credits}
         )
 
+        if is_rem:
+            remedial_99_codes.append(code)
+            if status in {"exempt", "passed"}:
+                remedial_99_hours += credits
+                if status == "exempt":
+                    exempt_hours += credits
+            excluded_breakdown.append({
+                "code": code,
+                "name": name,
+                "credits": credits,
+                "grade": grade or status,
+                "category": "remedial_99",
+                "article": 15,
+                "reason_ar": "مادة استدراكية / 99 — مستبعدة من حساب المعدل التراكمي وتُعرض ساعاتها منفصلة.",
+                "reason_en": "Remedial / '99' course — excluded from GPA calculation; hours tracked separately.",
+            })
+            continue
+
         if status == "exempt":
             exempt_hours += credits
+            excluded_breakdown.append({
+                "code": code, "name": name, "credits": credits, "grade": grade or "EXEMPT",
+                "category": "exempt", "article": 15,
+                "reason_ar": "مادة معفاة — خارج حساب المعدل التراكمي.",
+                "reason_en": "Exempted course — excluded from GPA.",
+            })
             continue
         if status == "in_progress":
             in_progress_hours += credits
             in_progress_codes.add(code)
+            excluded_breakdown.append({
+                "code": code, "name": name, "credits": credits, "grade": "تدرس",
+                "category": "in_progress", "article": 15,
+                "reason_ar": "قيد الدراسة (تدرس) — لا تدخل لا في المعدل ولا في الساعات المقطوعة.",
+                "reason_en": "In progress (تدرس) — counts in neither GPA nor completed hours.",
+            })
             continue
         if status == "retaking_failed":
             in_progress_hours += credits
@@ -101,11 +150,25 @@ def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, A
             latest_by_code[code] = {"credits": credits, "grade": "F", "status": "retaking_failed", "term": row.get("term", "")}
             continue
         if status in {"withdrawn", "incomplete", "unknown"}:
-            # Keep track of withdrawn/incomplete only if no graded attempt exists
             if code not in latest_by_code:
                 latest_by_code[code] = {"credits": credits, "grade": grade, "status": status, "term": row.get("term", "")}
+            excluded_breakdown.append({
+                "code": code, "name": name, "credits": credits, "grade": grade or status,
+                "category": status, "article": 13 if status == "withdrawn" else 14,
+                "reason_ar": "مادة مسحوبة (W) أو غير مكتملة (I) — لا تدخل في المعدل أو الساعات المقطوعة.",
+                "reason_en": "Withdrawn (W) / Incomplete (I) / unknown — excluded from GPA and completed hours.",
+            })
             continue
-        # Graded attempt (passed or failed) replaces any previous attempt per Art. 12
+
+        # Art. 12: record superseded prior attempt when replaced by a newer graded attempt
+        if code in latest_by_code and latest_by_code[code]["status"] in {"passed", "failed", "retaking_failed"}:
+            prev = latest_by_code[code]
+            excluded_breakdown.append({
+                "code": code, "name": name, "credits": prev["credits"], "grade": prev["grade"],
+                "category": "repeat_superseded", "article": 12,
+                "reason_ar": f"محاولة سابقة مُعادة ({prev['grade']} في {prev['term']}) — استُبدلت بالعلامة الأحدث ({grade}) وفق المادة 12.",
+                "reason_en": f"Superseded repeat attempt ({prev['grade']} in {prev['term']}) — replaced by latest grade ({grade}) per Art. 12.",
+            })
         latest_by_code[code] = {"credits": credits, "grade": grade, "status": status, "term": row.get("term", "")}
 
     gpa_credits = 0
@@ -135,13 +198,12 @@ def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, A
         if st == "unknown":
             continue
         if g == "P":
-            # P counts toward passed hours, NOT GPA (Art. 15)
             passed_plan_hours += cr
             passed_grades[code] = "P"
             continue
-        if g in GRADE_POINTS:
+        if g in points_map:
             gpa_credits += cr
-            gpa_points += cr * GRADE_POINTS[g]
+            gpa_points += cr * points_map[g]
             if g in PASSING_GRADES and st == "passed":
                 passed_plan_hours += cr
                 passed_grades[code] = g
@@ -153,25 +215,41 @@ def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, A
     completed_hours = passed_plan_hours + exempt_hours
     on_probation = gpa_credits > 0 and gpa < 2.0
 
-    # Art. 15 classification
-    if gpa >= 3.65:
-        classification_ar, classification_en = "ممتاز", "Excellent"
-    elif gpa >= 3.0:
-        classification_ar, classification_en = "جيد جداً", "Very Good"
-    elif gpa >= 2.5:
-        classification_ar, classification_en = "جيد", "Good"
-    elif gpa >= 2.0:
-        classification_ar, classification_en = "مقبول", "Acceptable"
+    # Classification thresholds per selected scale
+    if grading_scale == "jordan_4_0":
+        if gpa >= 3.50:
+            classification_ar, classification_en = "ممتاز", "Excellent"
+        elif gpa >= 3.00:
+            classification_ar, classification_en = "جيد جداً", "Very Good"
+        elif gpa >= 2.50:
+            classification_ar, classification_en = "جيد", "Good"
+        elif gpa >= 2.00:
+            classification_ar, classification_en = "مقبول", "Acceptable"
+        else:
+            classification_ar, classification_en = "ضعيف (إنذار أكاديمي)", "Weak (Probation)"
     else:
-        classification_ar, classification_en = "إنذار أكاديمي", "Academic Probation"
+        if gpa >= 3.65:
+            classification_ar, classification_en = "ممتاز", "Excellent"
+        elif gpa >= 3.0:
+            classification_ar, classification_en = "جيد جداً", "Very Good"
+        elif gpa >= 2.5:
+            classification_ar, classification_en = "جيد", "Good"
+        elif gpa >= 2.0:
+            classification_ar, classification_en = "مقبول", "Acceptable"
+        else:
+            classification_ar, classification_en = "إنذار أكاديمي", "Academic Probation"
 
     return {
+        "grading_scale": grading_scale,
         "gpa": gpa,
         "gpa_raw": round(gpa_raw, 4),
         "gpa_credits": gpa_credits,
         "passed_plan_hours": passed_plan_hours,
         "exempt_hours": exempt_hours,
+        "remedial_99_hours": remedial_99_hours,
+        "remedial_99_codes": sorted(set(remedial_99_codes)),
         "completed_hours": completed_hours,
+        "completed_hours_without_remedial": passed_plan_hours,
         "in_progress_hours": in_progress_hours,
         "on_probation": on_probation,
         "standing": "probation" if on_probation else classification_en.lower().replace(" ", "_"),
@@ -184,9 +262,91 @@ def compute_academic_standing(plan_courses: list[dict[str, Any]]) -> dict[str, A
         "withdrawn_codes": sorted(withdrawn_codes),
         "incomplete_codes": sorted(incomplete_codes),
         "repeated_codes": sorted(repeated_codes),
+        "excluded_breakdown": excluded_breakdown,
         "max_credits": 12 if on_probation else 18,
         "max_credits_with_advisor": 12 if on_probation else (21 if gpa >= 3.0 else 18),
         "max_hard_courses": 1 if on_probation else 2,
+    }
+
+
+def verify_gpa_anti_tampering(
+    *,
+    plan_courses: list[dict[str, Any]],
+    printed_gpa: float | None,
+    printed_hours: int | None,
+    grading_scale: str = "northfield_4_0",
+    gpa_tolerance: float = 0.01,
+    hours_tolerance: int = 0,
+) -> dict[str, Any]:
+    """Deterministic Anti-Tampering GPA Verifier (OWASP A08:2025).
+
+    Recomputes GPA & credit hours from raw rows, compares against printed values,
+    and rejects trusting printed numbers whenever delta > 0.01 GPA or >= 1 hr.
+    """
+    st_active = compute_academic_standing(plan_courses, grading_scale=grading_scale)
+    st_north = compute_academic_standing(plan_courses, grading_scale="northfield_4_0")
+    st_jordan = compute_academic_standing(plan_courses, grading_scale="jordan_4_0")
+
+    gpa_delta: float | None = None
+    hours_delta: int | None = None
+    gpa_mismatch = False
+    hours_mismatch = False
+
+    if printed_gpa is not None:
+        gpa_delta = round(float(st_active["gpa"]) - float(printed_gpa), 4)
+        if abs(gpa_delta) > gpa_tolerance:
+            gpa_mismatch = True
+
+    if printed_hours is not None:
+        hours_delta = int(st_active["completed_hours"]) - int(printed_hours)
+        if abs(hours_delta) > hours_tolerance:
+            hours_mismatch = True
+
+    if printed_gpa is None and printed_hours is None:
+        status = "no_printed_baseline"
+        trust_printed = False
+        summary_ar = "لا يوجد معدل/ساعات مطبوعة للمقارنة؛ تم اعتماد الحساب الحتمي مباشرةً."
+        summary_en = "No printed GPA/hours found in document; using deterministic calculation directly."
+    elif gpa_mismatch or hours_mismatch:
+        status = "suspected_tampering_or_ocr_error"
+        trust_printed = False
+        summary_ar = (
+            "يحتاج مراجعة: اشتباه تعديل أو خطأ قراءة! تم رفض الرقم المطبوع تلقائياً واعتماد الحساب الحتمي."
+        )
+        summary_en = (
+            "Needs review: suspected tampering or OCR error! Printed value rejected; using deterministic calculation."
+        )
+    else:
+        status = "verified"
+        trust_printed = True
+        summary_ar = "تم التحقق: المعدل والساعات المطبوعة مطابقة للحساب اليدوي الحتمي."
+        summary_en = "Verified: printed GPA and credit hours match deterministic recomputation."
+
+    return {
+        "status": status,
+        "trust_printed_values": trust_printed,
+        "gpa_mismatch": gpa_mismatch,
+        "hours_mismatch": hours_mismatch,
+        "gpa_tolerance": gpa_tolerance,
+        "summary_ar": summary_ar,
+        "summary_en": summary_en,
+        "comparison": {
+            "printed_gpa": printed_gpa,
+            "computed_gpa": st_active["gpa"],
+            "gpa_delta": gpa_delta,
+            "printed_hours": printed_hours,
+            "computed_hours_with_exempt": st_active["completed_hours"],
+            "computed_hours_plan_only": st_active["completed_hours_without_remedial"],
+            "remedial_99_hours": st_active["remedial_99_hours"],
+            "hours_delta": hours_delta,
+        },
+        "dual_scale_comparison": {
+            "active_scale": grading_scale,
+            "northfield_4_0": st_north["gpa"],
+            "jordan_4_0": st_jordan["gpa"],
+            "delta_between_scales": round(st_jordan["gpa"] - st_north["gpa"], 4),
+        },
+        "excluded_breakdown": st_active["excluded_breakdown"],
     }
 
 
