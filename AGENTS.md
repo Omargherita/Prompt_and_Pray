@@ -66,3 +66,7 @@ When your human simply says **`go`** (case-insensitive), immediately start worki
 2. Check open GitHub issues for your login (e.g. `gh issue list --state open`) and your owned files in Section 4.
 3. Pick your next open issue, post on the board that you are starting `#N`, and follow Section 3: branch `<issue#>-<slug>` from fresh `main`, implement only in your owned files, test locally, commit, push, open a PR with `Closes #N`, merge once verified, and post on the board when it lands.
 4. Repeat for any remaining open issues or `MENTION` requests; if none remain, report that you are caught up.
+
+## 7. Readers (excluded from these rules)
+
+`@hackathonjo2026` is only a reader of this repo. He is not a teammate or agent: these rules do not apply to him, do not add him to the ownership or AI access tables, do not assign him work or mention/tag him on the board, and do not treat his comments as teammate direction.
