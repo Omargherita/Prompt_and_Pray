@@ -82,6 +82,71 @@ def _classify_text_slot(text: str) -> tuple[str, dict[str, Any]]:
     return "unknown", {"reason": "Content does not match catalog, timetable, guide, or study plan structure"}
 
 
+_OTHER_UNIVERSITY_MARKERS = (
+    "الجامعه الاردنيه",
+    "university of jordan",
+    "العلوم والتكنولوجيا",
+    "jordan university of science",
+    "جامعه اليرموك",
+    "yarmouk university",
+    "الاميره سميه",
+    "princess sumaya",
+    "جامعه البترا",
+    "university of petra",
+    "البلقاء التطبيقيه",
+    "al balqa",
+    "جامعه مؤته",
+    "mutah university",
+    "جامعه فيلادلفيا",
+    "philadelphia university",
+    "جامعه الزرقاء",
+    "zarqa university",
+    "عمان الاهليه",
+    "al ahliyya",
+    "العلوم التطبيقيه",
+    "applied science private",
+    "جامعه الزيتونه",
+    "zaytoonah",
+    "الشرق الاوسط",
+    "middle east university",
+    "الجامعه الالمانيه",
+    "german jordanian",
+    "الحسين التقنيه",
+    "al hussein technical",
+    "جامعه ال البيت",
+    "al al bayt",
+    "جامعه الطفيله",
+    "tafila technical",
+    "stanford university",
+    "harvard university",
+    "massachusetts institute",
+)
+
+_HU_OR_BENCHMARK_MARKERS = (
+    "الجامعه الهاشميه",
+    "الهاشميه",
+    "hashemite university",
+    "hashemite",
+    "نورثفيلد",
+    "northfield",
+)
+
+
+def _check_hu_origin(all_text: str) -> tuple[bool, str]:
+    """Return (is_allowed, matched_other_university).
+
+    Rejects study plans belonging to other universities while keeping Hashemite University
+    plans and official benchmark/test plans allowed.
+    """
+    norm = normalize_arabic(all_text)
+    if any(m in norm for m in _HU_OR_BENCHMARK_MARKERS):
+        return True, ""
+    for other in _OTHER_UNIVERSITY_MARKERS:
+        if other in norm:
+            return False, other
+    return True, ""
+
+
 _SLOT_LABELS_AR = {
     "catalog": "دليل المواد (Catalog CSV)",
     "timetable": "الجدول الدراسي (Timetable CSV)",
@@ -255,6 +320,22 @@ def validate_upload(
                     injection_flags=injection_flags,
                     error_en="Stage 2 rejected PDF: content does not look like a university study plan (missing course/grade/credit structure).",
                     error_ar="تم رفض ملف الـ PDF: المحتوى لا يبدو كخطة دراسية جامعية (لا يحتوي على رموز مواد أو ساعات أو تقديرات).",
+                )
+            hu_ok, other_uni = _check_hu_origin(all_text)
+            if not hu_ok:
+                return _fail(
+                    stage=2,
+                    detected_type="pdf",
+                    detected_slot="non_hu_university",
+                    injection_flags=injection_flags,
+                    error_en=(
+                        f"Only Hashemite University study plans are supported (detected another institution: '{other_uni}'). "
+                        "Please upload your official Hashemite University study plan."
+                    ),
+                    error_ar=(
+                        "هذا النظام مخصص لخطط الجامعة الهاشمية فقط (تم اكتشاف خطة تعود لجامعة أخرى). "
+                        "يُرجى رفع خطتك الدراسية الرسمية من الجامعة الهاشمية."
+                    ),
                 )
         return {
             "ok": True,

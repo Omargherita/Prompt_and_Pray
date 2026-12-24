@@ -146,3 +146,88 @@ def test_vision_ai_fallback_offline_and_pii_safe_when_configured(monkeypatch):
     sent_bgr = cv2.imdecode(sent_arr, cv2.IMREAD_COLOR)
     leaked_pii = np.sum((sent_bgr[80:120, 80:520, 2] > 170) & (sent_bgr[80:120, 80:520, 0] < 70))
     assert leaked_pii == 0
+
+
+def test_hu_origin_validation_rejects_other_universities_and_allows_hu():
+    import pymupdf
+    from app.validator import validate_upload
+
+    def _pdf(lines: list[str]) -> bytes:
+        doc = pymupdf.open()
+        page = doc.new_page(width=595, height=842)
+        y = 70
+        for ln in lines:
+            page.insert_text((50, y), ln, fontsize=11)
+            y += 22
+        raw = doc.tobytes()
+        doc.close()
+        return raw
+
+    # Other university study plan -> REJECTED with bilingual AR/EN error!
+    other_pdf = _pdf([
+        "University of Jordan - Student Study Plan",
+        "1910011100   Intro Programming   3   A   2024-1",
+        "Cumulative GPA: 3.50   Completed Hours: 30",
+    ])
+    res_other = validate_upload(filename="uj_plan.pdf", data=other_pdf, target_slot="study_plan")
+    assert res_other["ok"] is False
+    assert res_other["stage"] == 2
+    assert res_other["detected_slot"] == "non_hu_university"
+    assert "Hashemite University" in res_other["error_en"]
+    assert "الجامعة الهاشمية" in res_other["error_ar"]
+
+    # Hashemite University study plan -> ALLOWED!
+    hu_pdf = _pdf([
+        "The Hashemite University - Student Study Plan",
+        "1910011100   Intro Programming   3   A   2024-1",
+        "Cumulative GPA: 3.75   Completed Hours: 3",
+    ])
+    res_hu = validate_upload(filename="hu_plan.pdf", data=hu_pdf, target_slot="study_plan")
+    assert res_hu["ok"] is True
+
+
+def test_all_eight_special_course_statuses_end_to_end_never_miscounted():
+    from app.rules import compute_academic_standing, evaluate_course_eligibility
+
+    # All 8 special statuses in one transcript under default jordan_4_0:
+    # 1. exempt (معفى) -> +3 exempt_hours, excluded from GPA
+    # 2. in_progress (تدرس) -> +3 in_progress_hours, excluded from GPA & completed_hours, conditional prereq
+    # 3. retaking_failed (تدرس/هـ) -> +3 in_progress_hours, counts as F (0.0) in GPA
+    # 4. repeated (Art. 12: D in 2022-1 -> B+ in 2024-2) -> credits counted ONCE (+3), only B+ (3.25) in GPA
+    # 5. withdrawn (W) -> excluded from GPA & completed_hours
+    # 6. incomplete (I) -> excluded from GPA & completed_hours
+    # 7. transfer / equivalent (T/TR/مك -> P) -> +3 passed_plan_hours, excluded from GPA
+    # 8. remedial 99 (099 passed) -> +3 remedial_99_hours, excluded from GPA & passed_plan_hours, satisfies prereq
+    courses = [
+        {"raw_code": "121602099", "catalog_code": "121602099", "name": "إنجليزي استدراكي", "credits": 3, "grade": "EXEMPT", "status": "exempt", "term": "2022-1", "bucket": "remedial"},
+        {"raw_code": "121601099", "catalog_code": "121601099", "name": "عربي استدراكي", "credits": 3, "grade": "A", "status": "passed", "term": "2022-1", "bucket": "remedial"},
+        {"raw_code": "1910011100", "catalog_code": "1910011100", "name": "Intro", "credits": 3, "grade": "D", "status": "passed", "term": "2022-1", "bucket": "required"},
+        {"raw_code": "1910011100", "catalog_code": "1910011100", "name": "Intro", "credits": 3, "grade": "B+", "status": "passed", "term": "2024-2", "bucket": "required"},
+        {"raw_code": "1910011110", "catalog_code": "1910011110", "name": "OOP 1", "credits": 3, "grade": "IN_PROGRESS", "status": "in_progress", "term": "2025-1", "bucket": "required"},
+        {"raw_code": "1910011123", "catalog_code": "1910011123", "name": "Logic", "credits": 3, "grade": "F", "status": "retaking_failed", "term": "2025-1", "bucket": "required"},
+        {"raw_code": "1910011250", "catalog_code": "1910011250", "name": "Data Structures", "credits": 3, "grade": "W", "status": "withdrawn", "term": "2024-1", "bucket": "required"},
+        {"raw_code": "110108101", "catalog_code": "110108101", "name": "Calc 1", "credits": 3, "grade": "I", "status": "incomplete", "term": "2024-2", "bucket": "faculty"},
+        {"raw_code": "1714041118", "catalog_code": "1714041118", "equivalent_code": "8810011118", "name": "Transfer National", "credits": 3, "grade": "P", "status": "passed", "term": "2022-1", "bucket": "university"},
+    ]
+    st = compute_academic_standing(courses)
+    # GPA courses: 1910011100 (B+ = 3.25, 3cr) + 1910011123 (retaking_failed F = 0.0, 3cr) -> 9.75 / 6 = 1.625 -> 1.62/1.63
+    assert st["gpa_credits"] == 6
+    assert st["gpa"] == pytest.approx(1.625, abs=0.01)
+    assert st["passed_plan_hours"] == 6   # 1910011100 (3) + transfer P (3)
+    assert st["exempt_hours"] == 3        # 121602099 (3)
+    assert st["completed_hours"] == 9     # 6 + 3
+    assert st["remedial_99_hours"] == 6   # 121602099 (3) + 121601099 (3)
+    assert st["in_progress_hours"] == 6   # OOP 1 (3) + Logic retaking_failed (3)
+    assert "1910011100" in st["repeated_codes"]
+    assert "1910011110" in st["in_progress_codes"]
+    assert "1910011123" in st["retaking_failed_codes"]
+    assert "1910011250" in st["withdrawn_codes"]
+    assert "110108101" in st["incomplete_codes"]
+    # Remedial 099 cleared satisfies prerequisite check in evaluate_course_eligibility
+    elig = evaluate_course_eligibility(
+        courses=[{"code": "121601101", "name": "Arabic 101", "credits": 3, "prerequisites": "121601099", "corequisites": "", "difficulty": 1, "category": "university"}],
+        sections=[{"term": "2025-2", "code": "121601101", "name": "Arabic 101", "credits": 3, "section": "1", "days": "Sun", "start_min": 540, "end_min": 600, "seats": 10, "seats_known": 1}],
+        standing=st,
+        articles_by_num={},
+    )
+    assert elig[0]["status"] == "allowed"
