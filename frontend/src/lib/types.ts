@@ -75,7 +75,13 @@ export interface PlanCourse {
 }
 
 export type AiMode = "local_binary" | "cli_agent" | "gemini" | "claude" | "codex";
-export type CliBinary = "codex" | "gemini" | "claude";
+export type CliBinary = string;
+
+export interface DetectedCliBinary {
+  name: string;
+  installed: boolean;
+  path?: string | null;
+}
 
 export interface AiConfig {
   mode: AiMode;
@@ -83,7 +89,7 @@ export interface AiConfig {
   model: string;
   base_url: string;
   has_api_key: boolean;
-  detected_cli_binaries: Record<CliBinary, boolean>;
+  detected_cli_binaries: DetectedCliBinary[] | Record<string, boolean>;
   updated_at: string;
 }
 

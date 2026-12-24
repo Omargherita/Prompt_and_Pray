@@ -3,11 +3,49 @@ import { Timestamp } from "@/components/Timestamp";
 import { useEffect, useState } from "react";
 import { apiFetch, errorText, ApiError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import type { AiConfig, AiMode, CliBinary } from "@/lib/types";
+import type {
+  AiConfig,
+  AiMode,
+  CliBinary,
+  DetectedCliBinary,
+} from "@/lib/types";
 
 const path = "/api/admin/ai-config";
-const binaries: CliBinary[] = ["codex", "gemini", "claude"];
+const fallbackBinaries = [
+  "codex",
+  "gemini",
+  "claude",
+  "t3",
+  "t3-code",
+  "agy",
+  "opencode",
+  "aider",
+];
 const providers: AiMode[] = ["gemini", "claude", "codex"];
+
+function normalizeDetected(
+  raw: AiConfig["detected_cli_binaries"] | undefined,
+): DetectedCliBinary[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => ({
+      name: String(item.name),
+      installed: Boolean(item.installed),
+      path: item.path ?? null,
+    }));
+  }
+  if (raw && typeof raw === "object") {
+    return Object.entries(raw).map(([name, installed]) => ({
+      name,
+      installed: Boolean(installed),
+      path: null,
+    }));
+  }
+  return fallbackBinaries.map((name) => ({
+    name,
+    installed: false,
+    path: null,
+  }));
+}
 
 export function AiSettings() {
   const { lang } = useI18n(),
@@ -64,7 +102,19 @@ export function AiSettings() {
     detected_cli_binaries,
   } = config;
   const remote = providers.includes(mode);
-  const installed = (binary: CliBinary) => detected_cli_binaries[binary];
+  const detectedList = normalizeDetected(detected_cli_binaries);
+  const optionsList = detectedList.some((d) => d.name === cli_binary)
+    ? detectedList
+    : [
+        ...detectedList,
+        ...(cli_binary
+          ? [{ name: cli_binary, installed: false, path: null }]
+          : []),
+      ];
+  const selectedAgent =
+    optionsList.find((d) => d.name === cli_binary) ?? optionsList[0];
+  const installed = (binary: CliBinary) =>
+    Boolean(optionsList.find((d) => d.name === binary)?.installed);
   const changedDestination =
     remote &&
     has_api_key &&
@@ -134,33 +184,59 @@ export function AiSettings() {
           </select>
         </label>
         {mode === "cli_agent" && (
-          <label>
-            {ar ? "الوكيل المحلي" : "Local agent"}
-            <select
-              disabled={saving}
-              value={cli_binary}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  cli_binary: e.target.value as CliBinary,
-                  model: "",
-                })
-              }
-            >
-              {binaries.map((b) => (
-                <option key={b} value={b}>
-                  {b} ·{" "}
-                  {installed(b)
+          <div className="stack">
+            <label>
+              {ar ? "الوكيل المحلي" : "Local agent"}
+              <select
+                disabled={saving}
+                value={cli_binary}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    cli_binary: e.target.value as CliBinary,
+                    model: "",
+                  })
+                }
+              >
+                {optionsList.map((b) => (
+                  <option
+                    key={b.name}
+                    value={b.name}
+                    title={b.path || undefined}
+                  >
+                    {b.name} ·{" "}
+                    {b.installed
+                      ? ar
+                        ? "مثبّت"
+                        : "Installed"
+                      : ar
+                        ? "غير موجود"
+                        : "Not found"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedAgent && (
+              <div
+                className="row"
+                title={selectedAgent.path || undefined}
+              >
+                <em>
+                  {selectedAgent.installed
                     ? ar
-                      ? "متاح"
-                      : "Detected"
+                      ? "مثبّت"
+                      : "Installed"
                     : ar
-                      ? "غير متاح"
-                      : "Not detected"}
-                </option>
-              ))}
-            </select>
-          </label>
+                      ? "غير موجود"
+                      : "Not found"}
+                </em>
+                <small dir="ltr">
+                  {selectedAgent.path ||
+                    (ar ? "لم يُعثر على المسار على الخادم" : "Binary not found on server PATH")}
+                </small>
+              </div>
+            )}
+          </div>
         )}
         {mode !== "local_binary" && (
           <label>
