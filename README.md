@@ -36,9 +36,8 @@ A **3-tier, bilingual Arabic/English (`RTL`/`LTR`)** Smart Registration Advisor 
 
 Seeded accounts contain intentionally public demo passwords and are disabled by
 default. On a trusted local/demo host only, set `ENABLE_DEMO_ACCOUNTS=true` in
-the repository root `.env`, and `NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS=true` in
-`frontend/.env.local`, before starting FastAPI and building or starting Next.js.
-Rebuild the frontend after changing its flag. Keep both flags false in production.
+the repository root `.env` before starting FastAPI. Keep this flag false in
+production. The quick-login roster UI has been removed from the website.
 Self-registration creates students only. A trusted operator must provision staff
 separately. Use a separate database for demos. Disabling the flag blocks demo
 logins and subsequent token checks, but leaves existing rows in place and does
