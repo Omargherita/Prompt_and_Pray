@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -34,10 +33,6 @@ from ..validator import validate_upload
 from .errors import bilingual_detail, enrich_validation_error, raise_bilingual_error
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
-
-
-def _detect_cli_binaries() -> dict[str, bool]:
-    return {name: bool(shutil.which(name)) for name in ("codex", "gemini", "claude")}
 
 
 _SEMESTER_TYPE_ALIASES = {
@@ -581,11 +576,7 @@ def update_dataset_timetable(dataset_id: int, body: UpdateTimetableRequest, admi
 def get_admin_ai_config(admin: dict = Depends(require_admin)):
     """Return active AI provider/CLI agent configuration (never returns plaintext API key)."""
     with db_session() as conn:
-        cfg = get_ai_settings(conn, include_secret=False)
-    return {
-        **cfg,
-        "detected_cli_binaries": _detect_cli_binaries(),
-    }
+        return get_ai_settings(conn, include_secret=False)
 
 
 @router.put("/ai-config")
@@ -601,10 +592,11 @@ def update_admin_ai_config(body: UpdateAiConfigRequest, admin: dict = Depends(re
         )
     cli_clean = (body.cli_binary or "codex").strip().lower()
     if cli_clean not in ALLOWED_CLI_BINARIES:
+        allowed_list = ", ".join(sorted(ALLOWED_CLI_BINARIES))
         raise_bilingual_error(
             400,
-            f"Unsupported CLI agent '{cli_clean}'. Allowed agents: codex, gemini, claude.",
-            f"أداة السطر البرمجي '{cli_clean}' غير مدعومة. الأدوات المتاحة: codex، gemini، claude.",
+            f"Unsupported CLI agent '{cli_clean}'. Allowed agents: {allowed_list}.",
+            f"أداة السطر البرمجي '{cli_clean}' غير مدعومة. الأدوات المتاحة: {allowed_list}.",
             code="invalid_cli_binary",
         )
     with db_session() as conn:
@@ -631,10 +623,7 @@ def update_admin_ai_config(body: UpdateAiConfigRequest, admin: dict = Depends(re
                 "has_api_key": updated["has_api_key"],
             },
         )
-    return {
-        **updated,
-        "detected_cli_binaries": _detect_cli_binaries(),
-    }
+    return updated
 
 
 @router.get("/ratings")

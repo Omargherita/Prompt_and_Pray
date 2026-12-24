@@ -421,8 +421,16 @@ def test_username_auth_bundled_guide_and_admin_ai_config(client: TestClient):
     r_get = client.get("/api/admin/ai-config", headers=adm)
     assert r_get.status_code == 200, r_get.text
     cfg = r_get.json()
-    assert set(cfg["detected_cli_binaries"].keys()) == {"codex", "gemini", "claude"}
-    assert all(isinstance(v, bool) for v in cfg["detected_cli_binaries"].values())
+    assert isinstance(cfg["detected_cli_binaries"], list)
+    names = {item["name"] for item in cfg["detected_cli_binaries"]}
+    assert {"codex", "gemini", "claude", "t3", "t3-code", "agy", "opencode", "aider"}.issubset(names)
+    assert all(isinstance(item["installed"], bool) and "path" in item for item in cfg["detected_cli_binaries"])
+
+    # Accepts expanded CLI binaries (e.g. t3, opencode, agy)
+    r_cli_ok = client.put("/api/admin/ai-config", json={"mode": "cli_agent", "cli_binary": "opencode"}, headers=adm)
+    assert r_cli_ok.status_code == 200, r_cli_ok.text
+    assert r_cli_ok.json()["cli_binary"] == "opencode"
+    assert isinstance(r_cli_ok.json()["detected_cli_binaries"], list)
 
     r_bad_mode = client.put("/api/admin/ai-config", json={"mode": "ollama"}, headers=adm)
     assert r_bad_mode.status_code == 400
