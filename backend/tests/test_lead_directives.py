@@ -47,6 +47,13 @@ def test_db_username_column_and_fernet_encrypted_ai_settings(monkeypatch):
             full = db.get_ai_settings(conn, include_secret=True)
             assert full["api_key"] == "sk-ant-secret-test-9876"
 
+            # Accept extended local CLI agents (t3, agy, opencode, t3-code, aider)
+            for agent in ("t3", "agy", "opencode", "t3-code", "aider"):
+                saved_cli = db.save_ai_settings(conn, mode="cli_agent", cli_binary=agent)
+                assert saved_cli["cli_binary"] == agent
+                assert isinstance(saved_cli["detected_cli_binaries"], list)
+                assert any(d["name"] == agent for d in saved_cli["detected_cli_binaries"])
+
             # Reject arbitrary/unlisted CLI binary (security allowlist)
             with pytest.raises(ValueError):
                 db.save_ai_settings(conn, mode="cli_agent", cli_binary="rm -rf /")
