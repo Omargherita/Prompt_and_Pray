@@ -131,7 +131,7 @@ def load_timetable_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], bool, li
 
         rows.append(
             {
-                "term": normalize_digits(norm_rec.get("term", "2026-2")) or "2026-2",
+                "term": normalize_digits(norm_rec.get("term", "")) or "current",
                 "code": code,
                 "name": norm_rec.get("name", ""),
                 "name_norm": normalize_arabic(norm_rec.get("name", "")),
@@ -262,8 +262,11 @@ def replace_dataset_sections(
             for s in sections
         ],
     )
-    term = sections[0]["term"] if sections else "2026-2"
-    conn.execute("UPDATE datasets SET has_seats = ?, term = ? WHERE id = ?", (1 if has_seats else 0, term, dataset_id))
+    term = next((s["term"] for s in sections if s.get("term")), "")
+    if term:
+        conn.execute("UPDATE datasets SET has_seats = ?, term = ? WHERE id = ?", (1 if has_seats else 0, term, dataset_id))
+    else:
+        conn.execute("UPDATE datasets SET has_seats = ? WHERE id = ?", (1 if has_seats else 0, dataset_id))
 
 
 def find_same_name_different_code(

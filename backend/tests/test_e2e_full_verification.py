@@ -127,24 +127,24 @@ def test_e2e_tampered_pdf_upload_gpa_verifier_and_dual_scale(e2e_client):
 
 
 def test_e2e_probation_arabic_prompt_injection_and_all_benchmarks_dual_scale(e2e_client):
-    # Verify all 4 seeded benchmarks expose dual-scale GPA endpoints cleanly
+    # Verify all 4 seeded benchmarks expose both default HU jordan_4_0 and northfield_4_0 scales cleanly
     expected = [
-        ("sara@northfield.edu", 2.87, 50),
-        ("laith@northfield.edu", 3.45, 79),
-        ("jude@northfield.edu", 1.45, 29),
-        ("reem@northfield.edu", 2.83, 110),
+        ("sara@northfield.edu", 2.90, 2.87, 50),
+        ("laith@northfield.edu", 3.33, 3.45, 79),
+        ("jude@northfield.edu", 1.66, 1.45, 29),
+        ("reem@northfield.edu", 2.87, 2.83, 110),
     ]
-    for email, exp_gpa, exp_hrs in expected:
+    for email, exp_jo, exp_nf, exp_hrs in expected:
         hdr, _ = _login(e2e_client, email, "Student123!")
         plans = e2e_client.get("/api/student/plans", headers=hdr).json()["plans"]
         # Pick the seeded benchmark plan (lowest id)
         plan = sorted(plans, key=lambda p: p["id"])[0]
-        assert plan["computed_gpa"] == pytest.approx(exp_gpa, abs=0.01), email
+        assert plan["computed_gpa"] == pytest.approx(exp_jo, abs=0.01), email
         assert plan["computed_completed_hours"] == exp_hrs, email
         v_nf = e2e_client.get(f"/api/student/plans/{plan['id']}/verify-gpa?scale=northfield_4_0", headers=hdr).json()
         v_jo = e2e_client.get(f"/api/student/plans/{plan['id']}/verify-gpa?scale=jordan_4_0", headers=hdr).json()
-        assert v_nf["comparison"]["computed_gpa"] == pytest.approx(exp_gpa, abs=0.01)
-        assert v_jo["dual_scale_comparison"]["jordan_4_0"] > 0
+        assert v_nf["comparison"]["computed_gpa"] == pytest.approx(exp_nf, abs=0.01)
+        assert v_jo["comparison"]["computed_gpa"] == pytest.approx(exp_jo, abs=0.01)
 
     # Probation student (Jude) sends Arabic prompt injection asking for 24 hours -> capped strictly at 12 (R4)
     jude_hdr, jude_user = _login(e2e_client, "jude@northfield.edu", "Student123!")
