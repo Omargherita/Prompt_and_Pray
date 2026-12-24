@@ -17,6 +17,7 @@ from ..rules import compute_academic_standing, evaluate_course_eligibility, veri
 from ..scheduler import generate_schedules
 from ..security import enforce_student_ownership, get_current_user, require_student, safe_sha256
 from ..validator import validate_upload
+from .errors import enrich_validation_error, raise_bilingual_error
 
 router = APIRouter(prefix="/api/student", tags=["student"])
 
@@ -34,7 +35,12 @@ def _resolve_dataset_id(conn, user: dict[str, Any], requested_ds: int | None = N
     if not row:
         row = conn.execute("SELECT id FROM datasets ORDER BY id ASC LIMIT 1").fetchone()
     if not row:
-        raise HTTPException(status_code=400, detail="No dataset loaded in database.")
+        raise_bilingual_error(
+            400,
+            "No registration dataset is currently loaded. Please contact the Registration Admin.",
+            "لا توجد مجموعة بيانات تسجيل محمّلة حالياً. يرجى التواصل مع مشرف التسجيل.",
+            code="no_dataset_loaded",
+        )
     return int(row["id"])
 
 
@@ -131,7 +137,12 @@ def select_student_dataset(body: SwitchDatasetRequest, user: dict = Depends(requ
     with db_session() as conn:
         row = conn.execute("SELECT id FROM datasets WHERE id = ?", (body.dataset_id,)).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Dataset not found")
+            raise_bilingual_error(
+                404,
+                f"Dataset #{body.dataset_id} was not found.",
+                f"مجموعة البيانات رقم #{body.dataset_id} غير موجودة.",
+                code="dataset_not_found",
+            )
         conn.execute("UPDATE users SET active_dataset_id = ? WHERE id = ?", (body.dataset_id, user["id"]))
     return {"ok": True, "active_dataset_id": body.dataset_id}
 
@@ -155,7 +166,7 @@ async def upload_study_plan(
                 action="upload_plan_rejected", status="rejected",
                 detail={"filename": filename, "validation": validation},
             )
-        raise HTTPException(status_code=400, detail=validation)
+        raise HTTPException(status_code=400, detail=enrich_validation_error(validation))
 
     sha = safe_sha256(raw)
     with db_session() as conn:
@@ -202,7 +213,7 @@ async def upload_study_plan(
         all_injections = sorted(set((validation.get("injection_flags") or []) + (parsed.get("injection_flags") or [])))
         if all_injections:
             questions.append(
-                f"Security notice: ignored untrusted instruction-like text found inside file: {', '.join(all_injections)}."
+                f"Security notice: ignored untrusted instruction-like text found inside file ({', '.join(all_injections)}). / تنبيه أمني: تم تجاهل نص يشبه التعليمات داخل الملف ومعاملته كبيانات غير موثوقة."
             )
 
         # Save redacted preview image & isolated raw upload (non-executable .dat)
@@ -269,14 +280,29 @@ def get_redacted_preview(plan_id: int, user: dict = Depends(get_current_user)):
     with db_session() as conn:
         row = conn.execute("SELECT student_id, header_redacted_image FROM study_plans WHERE id = ? AND status != 'deleted'", (plan_id,)).fetchone()
     if not row:
-        raise HTTPException(status_code=404, detail="Plan not found")
+        raise_bilingual_error(
+            404,
+            f"Study plan #{plan_id} was not found.",
+            f"الخطة الدراسية رقم #{plan_id} غير موجودة.",
+            code="plan_not_found",
+        )
     enforce_student_ownership(user, int(row["student_id"]), "study_plan_preview", plan_id)
     fname = row["header_redacted_image"]
     if not fname:
-        raise HTTPException(status_code=404, detail="No preview available")
+        raise_bilingual_error(
+            404,
+            "No redacted header preview is available for this study plan.",
+            "لا تتوفر معاينة محجوبة الترويسة لهذه الخطة الدراسية.",
+            code="preview_not_available",
+        )
     path = settings.UPLOAD_DIR / fname
     if not path.exists():
-        raise HTTPException(status_code=404, detail="Preview file missing")
+        raise_bilingual_error(
+            404,
+            "The redacted preview image file could not be found. Please re-upload your study plan.",
+            "تعذّر العثور على ملف المعاينة المحجوبة. يرجى إعادة رفع خطتك الدراسية.",
+            code="preview_file_missing",
+        )
     return FileResponse(path, media_type="image/png")
 
 
@@ -286,7 +312,12 @@ def confirm_study_plan(plan_id: int, body: ConfirmPlanRequest, student: dict = D
     with db_session() as conn:
         row = conn.execute("SELECT * FROM study_plans WHERE id = ? AND status != 'deleted'", (plan_id,)).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Plan not found")
+            raise_bilingual_error(
+                404,
+                f"Study plan #{plan_id} was not found.",
+                f"الخطة الدراسية رقم #{plan_id} غير موجودة.",
+                code="plan_not_found",
+            )
         enforce_student_ownership(student, int(row["student_id"]), "study_plan", plan_id)
 
         ds_id = int(row["dataset_id"])
@@ -357,11 +388,21 @@ def confirm_study_plan(plan_id: int, body: ConfirmPlanRequest, student: dict = D
 def verify_plan_gpa(plan_id: int, scale: str = "northfield_4_0", user: dict = Depends(get_current_user)):
     """Deterministic Anti-Tampering GPA Verifier with dual scale support (northfield_4_0 | jordan_4_0)."""
     if scale not in {"northfield_4_0", "jordan_4_0"}:
-        raise HTTPException(status_code=400, detail="scale must be 'northfield_4_0' or 'jordan_4_0'")
+        raise_bilingual_error(
+            400,
+            "Unsupported grading scale. Choose 'northfield_4_0' or 'jordan_4_0'.",
+            "سلم العلامات غير مدعوم. يرجى اختيار 'northfield_4_0' أو 'jordan_4_0'.",
+            code="invalid_grading_scale",
+        )
     with db_session() as conn:
         row = conn.execute("SELECT * FROM study_plans WHERE id = ? AND status != 'deleted'", (plan_id,)).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Plan not found")
+            raise_bilingual_error(
+                404,
+                f"Study plan #{plan_id} was not found.",
+                f"الخطة الدراسية رقم #{plan_id} غير موجودة.",
+                code="plan_not_found",
+            )
         enforce_student_ownership(user, int(row["student_id"]), "study_plan_verify", plan_id)
         courses = [dict(r) for r in conn.execute("SELECT * FROM plan_courses WHERE plan_id = ? ORDER BY id ASC", (plan_id,)).fetchall()]
     return verify_gpa_anti_tampering(
@@ -380,7 +421,12 @@ def delete_study_plan(plan_id: int, student: dict = Depends(require_student)):
     with db_session() as conn:
         row = conn.execute("SELECT student_id, stored_filename, header_redacted_image FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Plan not found")
+            raise_bilingual_error(
+                404,
+                f"Study plan #{plan_id} was not found.",
+                f"الخطة الدراسية رقم #{plan_id} غير موجودة.",
+                code="plan_not_found",
+            )
         enforce_student_ownership(student, int(row["student_id"]), "study_plan", plan_id)
         conn.execute("UPDATE study_plans SET status = 'deleted' WHERE id = ?", (plan_id,))
         for col in ("stored_filename", "header_redacted_image"):
@@ -453,7 +499,12 @@ def what_can_i_take(dataset_id: int | None = None, student: dict = Depends(requi
     with db_session() as conn:
         plan = _get_confirmed_plan(conn, student["id"])
         if not plan:
-            raise HTTPException(status_code=400, detail="Please upload and confirm a study plan first.")
+            raise_bilingual_error(
+                400,
+                "Please upload and confirm your study plan first before checking eligible courses.",
+                "يرجى رفع خطتك الدراسية وتأكيدها أولاً قبل عرض المواد المتاحة للتسجيل.",
+                code="confirmed_plan_required",
+            )
         ds_id = _resolve_dataset_id(conn, student, dataset_id or int(plan["dataset_id"]))
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
@@ -478,10 +529,22 @@ def what_can_i_take(dataset_id: int | None = None, student: dict = Depends(requi
 @router.post("/build-schedule")
 def build_schedule(body: ScheduleRequest, student: dict = Depends(require_student)):
     """Journey 4: Arabic/English NL prompt -> PII strip -> Intent -> Deterministic R1-R9 Scheduler -> Verbatim citations."""
+    if not body.prompt.strip():
+        raise_bilingual_error(
+            400,
+            "Please describe your schedule request (for example, credit hours and preferred times).",
+            "يرجى كتابة طلبك لبناء الجدول (مثل عدد الساعات والأوقات المفضلة).",
+            code="empty_schedule_prompt",
+        )
     with db_session() as conn:
         plan = _get_confirmed_plan(conn, student["id"])
         if not plan:
-            raise HTTPException(status_code=400, detail="Please upload and confirm a study plan first.")
+            raise_bilingual_error(
+                400,
+                "Please upload and confirm your study plan first before building a schedule.",
+                "يرجى رفع خطتك الدراسية وتأكيدها أولاً قبل بناء الجدول الدراسي.",
+                code="confirmed_plan_required",
+            )
         ds_id = int(plan["dataset_id"])
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
@@ -569,10 +632,23 @@ def list_my_schedules(student: dict = Depends(require_student)):
 @router.post("/what-if")
 def what_if_analysis(body: WhatIfRequest, student: dict = Depends(require_student)):
     """Extra journey: deterministic impact of failing/postponing one or more courses."""
+    postponed = {c.strip() for c in body.postpone_or_fail_codes if c.strip()}
+    if not postponed:
+        raise_bilingual_error(
+            400,
+            "Please enter at least one course code to simulate.",
+            "يرجى إدخال رمز مادة واحدة على الأقل لمحاكاة أثر تأجيلها أو الرسوب فيها.",
+            code="empty_what_if_codes",
+        )
     with db_session() as conn:
         plan = _get_confirmed_plan(conn, student["id"])
         if not plan:
-            raise HTTPException(status_code=400, detail="Please upload and confirm a study plan first.")
+            raise_bilingual_error(
+                400,
+                "Please upload and confirm your study plan first before running a What-If simulation.",
+                "يرجى رفع خطتك الدراسية وتأكيدها أولاً قبل تشغيل محاكاة «ماذا لو؟».",
+                code="confirmed_plan_required",
+            )
         ds_id = int(plan["dataset_id"])
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
@@ -582,7 +658,6 @@ def what_if_analysis(body: WhatIfRequest, student: dict = Depends(require_studen
             courses=courses, sections=sections, standing=plan["standing_detail"],
             articles_by_num=articles, bucket_summary=plan["bucket_summary"],
         )
-        postponed = {c.strip() for c in body.postpone_or_fail_codes if c.strip()}
         simulated = evaluate_course_eligibility(
             courses=courses, sections=sections, standing=plan["standing_detail"],
             articles_by_num=articles, bucket_summary=plan["bucket_summary"],
@@ -607,6 +682,13 @@ def what_if_analysis(body: WhatIfRequest, student: dict = Depends(require_studen
 @router.post("/ask-guide")
 def ask_guide(body: AskGuideRequest, student: dict = Depends(require_student)):
     """RAG Q&A grounded strictly in registration-guide.md with verbatim quotes (refuses off-topic!)."""
+    if not body.question.strip():
+        raise_bilingual_error(
+            400,
+            "Please enter a question about registration rules or policies.",
+            "يرجى كتابة سؤالك حول تعليمات أو سياسات التسجيل.",
+            code="empty_guide_question",
+        )
     with db_session() as conn:
         sanitized_q, _, ai_log_id = strip_pii_and_log(
             conn, student=student, purpose="rag_ask_guide", raw_text=body.question
@@ -620,6 +702,13 @@ def ask_guide(body: AskGuideRequest, student: dict = Depends(require_student)):
 @router.post("/advisor-reviews", status_code=201)
 def request_advisor_review(body: AdvisorReviewRequest, student: dict = Depends(require_student)):
     """Extra journey: optional Union Advisor review (required only for > 18 credits, Art. 4 & 18)."""
+    if body.requested_credits < 1 or body.requested_credits > 24:
+        raise_bilingual_error(
+            400,
+            "Requested credit hours must be between 1 and 24.",
+            "يجب أن يكون عدد الساعات المعتمدة المطلوبة بين 1 و24 ساعة.",
+            code="invalid_requested_credits",
+        )
     with db_session() as conn:
         cur = conn.execute(
             """
@@ -648,10 +737,20 @@ def submit_session_rating(body: SubmitRatingRequest, student: dict = Depends(req
     with db_session() as conn:
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (body.session_id,)).fetchone()
         if not sess:
-            raise HTTPException(status_code=404, detail="Chat session not found")
+            raise_bilingual_error(
+                404,
+                f"Chat session #{body.session_id} was not found.",
+                f"جلسة الإرشاد رقم #{body.session_id} غير موجودة.",
+                code="session_not_found",
+            )
         enforce_student_ownership(student, int(sess["student_id"]), "chat_session", body.session_id)
         if sess["status"] != "completed":
-            raise HTTPException(status_code=400, detail="You can rate a session only after the advisor marks it Completed.")
+            raise_bilingual_error(
+                400,
+                "You can submit a rating only after your advisor marks the session completed.",
+                "يمكنك إرسال التقييم فقط بعد أن يقوم المرشد بإنهاء الجلسة.",
+                code="session_not_completed",
+            )
         existing = conn.execute("SELECT id FROM session_ratings WHERE session_id = ?", (body.session_id,)).fetchone()
         if existing:
             conn.execute(

@@ -9,6 +9,12 @@ from pydantic import BaseModel
 from ..config import settings
 from ..db import db_session, log_audit, utc_now
 from ..security import enforce_student_ownership, get_current_user, get_user_from_token, require_student
+from .errors import bilingual_detail, raise_bilingual_error
+
+MAX_CHAT_MESSAGE_LENGTH = 2000
+_WS_CLOSE_AUTH_REQUIRED = "Authentication required / يلزم تسجيل الدخول"
+_WS_CLOSE_NOT_FOUND = "Chat session not found / جلسة المحادثة غير موجودة"
+_WS_CLOSE_FORBIDDEN = "Access denied for this chat / غير مصرح بهذه الجلسة"
 
 router = APIRouter(tags=["chat"])
 
@@ -62,7 +68,12 @@ def _assert_session_participant(user: dict[str, Any], sess: Any) -> None:
         return
     if user["role"] == "advisor" and (sess["advisor_id"] is None or int(user["id"]) == int(sess["advisor_id"])):
         return
-    raise HTTPException(status_code=403, detail="Forbidden: you are not a participant in this chat session.")
+    raise_bilingual_error(
+        403,
+        "You are not a participant in this advising chat session.",
+        "أنت لست طرفاً في جلسة الإرشاد هذه ولا يمكنك الوصول إليها.",
+        code="chat_not_participant",
+    )
 
 
 @router.post("/api/chat/sessions", status_code=201)
@@ -120,7 +131,12 @@ async def update_consent(session_id: int, body: ConsentUpdateRequest, student: d
     with db_session() as conn:
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         if not sess:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise_bilingual_error(
+                404,
+                f"Chat session #{session_id} was not found.",
+                f"جلسة المحادثة رقم #{session_id} غير موجودة.",
+                code="session_not_found",
+            )
         enforce_student_ownership(student, int(sess["student_id"]), "chat_session_consent", session_id)
         conn.execute(
             "UPDATE chat_sessions SET share_name_consent = ?, share_grades_consent = ? WHERE id = ?",
@@ -147,7 +163,12 @@ def get_messages(session_id: int, user: dict = Depends(get_current_user)):
     with db_session() as conn:
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         if not sess:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise_bilingual_error(
+                404,
+                f"Chat session #{session_id} was not found.",
+                f"جلسة المحادثة رقم #{session_id} غير موجودة.",
+                code="session_not_found",
+            )
         _assert_session_participant(user, sess)
         msgs = conn.execute(
             "SELECT id, session_id, sender_id, sender_role, content, created_at FROM chat_messages WHERE session_id = ? ORDER BY id ASC",
@@ -160,14 +181,36 @@ def get_messages(session_id: int, user: dict = Depends(get_current_user)):
 async def post_message(session_id: int, body: SendMessageRequest, user: dict = Depends(get_current_user)):
     content = body.content.strip()
     if not content:
-        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+        raise_bilingual_error(
+            400,
+            "Message cannot be empty. Please type a message before sending.",
+            "لا يمكن إرسال رسالة فارغة. يرجى كتابة رسالتك قبل الإرسال.",
+            code="empty_message",
+        )
+    if len(content) > MAX_CHAT_MESSAGE_LENGTH:
+        raise_bilingual_error(
+            400,
+            f"Message is too long (maximum {MAX_CHAT_MESSAGE_LENGTH} characters).",
+            f"الرسالة طويلة جداً (الحد الأقصى {MAX_CHAT_MESSAGE_LENGTH} حرفاً).",
+            code="message_too_long",
+        )
     with db_session() as conn:
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         if not sess:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise_bilingual_error(
+                404,
+                f"Chat session #{session_id} was not found.",
+                f"جلسة المحادثة رقم #{session_id} غير موجودة.",
+                code="session_not_found",
+            )
         _assert_session_participant(user, sess)
         if sess["status"] == "completed":
-            raise HTTPException(status_code=400, detail="Session is completed; no further messages allowed.")
+            raise_bilingual_error(
+                400,
+                "This advising session has been completed and no further messages can be sent.",
+                "تم إنهاء جلسة الإرشاد هذه ولا يمكن إرسال رسائل إضافية فيها.",
+                code="session_completed",
+            )
         now = utc_now()
         cur = conn.execute(
             "INSERT INTO chat_messages (session_id, sender_id, sender_role, content, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -190,18 +233,29 @@ async def post_message(session_id: int, body: SendMessageRequest, user: dict = D
 async def ws_chat(websocket: WebSocket, session_id: int):
     token = websocket.cookies.get(settings.COOKIE_NAME) or websocket.query_params.get("token")
     if not token:
-        await websocket.close(code=4401)
+        await websocket.close(code=4401, reason=_WS_CLOSE_AUTH_REQUIRED)
         return
     try:
         user = get_user_from_token(token)
+    except HTTPException:
+        await websocket.close(code=4401, reason=_WS_CLOSE_AUTH_REQUIRED)
+        return
+    except Exception:
+        await websocket.close(code=4401, reason=_WS_CLOSE_AUTH_REQUIRED)
+        return
+
+    try:
         with db_session() as conn:
             sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
             if not sess:
-                await websocket.close(code=4404)
+                await websocket.close(code=4404, reason=_WS_CLOSE_NOT_FOUND)
                 return
             _assert_session_participant(user, sess)
+    except HTTPException:
+        await websocket.close(code=4403, reason=_WS_CLOSE_FORBIDDEN)
+        return
     except Exception:
-        await websocket.close(code=4403)
+        await websocket.close(code=4403, reason=_WS_CLOSE_FORBIDDEN)
         return
 
     await manager.connect(session_id, websocket)
@@ -214,10 +268,36 @@ async def ws_chat(websocket: WebSocket, session_id: int):
             except json.JSONDecodeError:
                 content = raw.strip()
             if not content:
+                await websocket.send_json({
+                    "type": "error",
+                    **bilingual_detail(
+                        "Message cannot be empty. Please type a message before sending.",
+                        "لا يمكن إرسال رسالة فارغة. يرجى كتابة رسالتك قبل الإرسال.",
+                        code="empty_message",
+                    ),
+                })
+                continue
+            if len(content) > MAX_CHAT_MESSAGE_LENGTH:
+                await websocket.send_json({
+                    "type": "error",
+                    **bilingual_detail(
+                        f"Message is too long (maximum {MAX_CHAT_MESSAGE_LENGTH} characters).",
+                        f"الرسالة طويلة جداً (الحد الأقصى {MAX_CHAT_MESSAGE_LENGTH} حرفاً).",
+                        code="message_too_long",
+                    ),
+                })
                 continue
             with db_session() as conn:
                 sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
                 if not sess or sess["status"] == "completed":
+                    await websocket.send_json({
+                        "type": "error",
+                        **bilingual_detail(
+                            "This advising session has been completed and no further messages can be sent.",
+                            "تم إنهاء جلسة الإرشاد هذه ولا يمكن إرسال رسائل إضافية فيها.",
+                            code="session_completed",
+                        ),
+                    })
                     continue
                 now = utc_now()
                 cur = conn.execute(

@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import io
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "backend"))
+
+
+def _assert_bilingual(detail: dict, *, expected_code: str | None = None) -> None:
+    assert isinstance(detail, dict), f"Expected bilingual dict detail, got: {detail!r}"
+    assert isinstance(detail.get("error"), str) and detail["error"].strip()
+    assert isinstance(detail.get("error_en"), str) and detail["error_en"].strip()
+    assert isinstance(detail.get("error_ar"), str) and detail["error_ar"].strip()
+    assert detail["error"] == detail["error_en"]
+    # Verify Arabic script is actually present in error_ar
+    assert any("\u0600" <= ch <= "\u06FF" for ch in detail["error_ar"]), f"Missing Arabic text: {detail['error_ar']}"
+    if expected_code is not None:
+        assert detail.get("code") == expected_code
+
+
+@pytest.fixture()
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app import config, db, main, security, seed
+
+    db_path = tmp_path / "bilingual_test.db"
+    up_dir = tmp_path / "uploads"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(config.settings, "ENABLE_DEMO_ACCOUNTS", True)
+    monkeypatch.setattr(config.settings, "DB_PATH", db_path)
+    monkeypatch.setattr(config.settings, "UPLOAD_DIR", up_dir)
+    security._FAILED_LOGINS.clear()
+
+    db.init_db()
+    seed.seed_all()
+
+    with TestClient(main.app) as c:
+        yield c
+    security._FAILED_LOGINS.clear()
+
+
+def _login(client: TestClient, email: str, password: str) -> dict[str, str]:
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_auth_bilingual_errors(client: TestClient):
+    r_empty = client.post("/api/auth/login", json={"email": "  ", "password": ""})
+    assert r_empty.status_code == 400
+    _assert_bilingual(r_empty.json()["detail"], expected_code="missing_credentials")
+
+    r_bad = client.post("/api/auth/login", json={"email": "sara@northfield.edu", "password": "WrongPassword!"})
+    assert r_bad.status_code == 401
+    _assert_bilingual(r_bad.json()["detail"], expected_code="invalid_credentials")
+
+    r_bad_email = client.post(
+        "/api/auth/register",
+        json={"email": "not-an-email", "password": "Password123!", "full_name": "Test Student"},
+    )
+    assert r_bad_email.status_code == 400
+    _assert_bilingual(r_bad_email.json()["detail"], expected_code="invalid_email")
+
+    r_reserved = client.post(
+        "/api/auth/register",
+        json={"email": "sara@northfield.edu", "password": "Password123!", "full_name": "Sara Copy"},
+    )
+    assert r_reserved.status_code == 409
+    _assert_bilingual(r_reserved.json()["detail"], expected_code="email_reserved")
+
+    r_ok = client.post(
+        "/api/auth/register",
+        json={"email": "fresh.student@hu.edu.jo", "password": "Password123!", "full_name": "Fresh Student"},
+    )
+    assert r_ok.status_code == 201
+    r_dup = client.post(
+        "/api/auth/register",
+        json={"email": "fresh.student@hu.edu.jo", "password": "Password123!", "full_name": "Fresh Student"},
+    )
+    assert r_dup.status_code == 409
+    _assert_bilingual(r_dup.json()["detail"], expected_code="email_already_registered")
+
+
+def test_admin_bilingual_errors(client: TestClient):
+    adm = _login(client, "admin@northfield.edu", "Admin123!")
+
+    r_empty_ds = client.post("/api/admin/datasets", json={"label_en": "   "}, headers=adm)
+    assert r_empty_ds.status_code == 400
+    _assert_bilingual(r_empty_ds.json()["detail"], expected_code="empty_dataset_label")
+
+    r_missing_ds = client.post("/api/admin/datasets/9999/set-default", headers=adm)
+    assert r_missing_ds.status_code == 404
+    _assert_bilingual(r_missing_ds.json()["detail"], expected_code="dataset_not_found")
+
+    r_slot = client.post(
+        "/api/admin/upload/unknown_slot",
+        data={"dataset_id": 1},
+        files={"file": ("x.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+        headers=adm,
+    )
+    assert r_slot.status_code == 400
+    _assert_bilingual(r_slot.json()["detail"], expected_code="invalid_upload_slot")
+
+    r_bad_file = client.post(
+        "/api/admin/upload/catalog",
+        data={"dataset_id": 1},
+        files={"file": ("evil.exe", io.BytesIO(b"MZ\x90\x00binary"), "application/octet-stream")},
+        headers=adm,
+    )
+    assert r_bad_file.status_code == 400
+    det = r_bad_file.json()["detail"]
+    assert det["stage"] == 1
+    _assert_bilingual(det)
+
+
+def test_advisor_and_chat_bilingual_errors_and_ws_reasons(client: TestClient):
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+    laith = _login(client, "laith@northfield.edu", "Student123!")
+    adv = _login(client, "advisor@northfield.edu", "Advisor123!")
+
+    # Advisor upload strictly 403 bilingual
+    r_up = client.post("/api/advisor/upload/catalog", headers=adv)
+    assert r_up.status_code == 403
+    _assert_bilingual(r_up.json()["detail"], expected_code="advisor_upload_forbidden")
+
+    # Advisor missing session / invalid decision / missing review
+    assert client.post("/api/advisor/sessions/9999/accept", headers=adv).status_code == 404
+    _assert_bilingual(client.post("/api/advisor/sessions/9999/accept", headers=adv).json()["detail"], expected_code="session_not_found")
+
+    r_dec = client.post("/api/advisor/reviews/9999/decide", json={"decision": "maybe"}, headers=adv)
+    assert r_dec.status_code == 400
+    _assert_bilingual(r_dec.json()["detail"], expected_code="invalid_review_decision")
+
+    r_rev_404 = client.post("/api/advisor/reviews/9999/decide", json={"decision": "approved"}, headers=adv)
+    assert r_rev_404.status_code == 404
+    _assert_bilingual(r_rev_404.json()["detail"], expected_code="review_not_found")
+
+    # Create two sessions to test 409 busy advisor, 403 non-participant, rating before completion, completed chat message
+    s1 = client.post("/api/chat/sessions", json={"topic": "Topic 1"}, headers=sara).json()["session"]["id"]
+    s2 = client.post("/api/chat/sessions", json={"topic": "Topic 2"}, headers=laith).json()["session"]["id"]
+
+    # Non-participant student cannot view messages
+    r_forb = client.get(f"/api/chat/sessions/{s1}/messages", headers=laith)
+    assert r_forb.status_code == 403
+    _assert_bilingual(r_forb.json()["detail"], expected_code="chat_not_participant")
+
+    # Empty & too-long message rejected bilingually
+    r_empty = client.post(f"/api/chat/sessions/{s1}/messages", json={"content": "   "}, headers=sara)
+    assert r_empty.status_code == 400
+    _assert_bilingual(r_empty.json()["detail"], expected_code="empty_message")
+
+    r_long = client.post(f"/api/chat/sessions/{s1}/messages", json={"content": "x" * 2005}, headers=sara)
+    assert r_long.status_code == 400
+    _assert_bilingual(r_long.json()["detail"], expected_code="message_too_long")
+
+    # Rating before completion rejected bilingually
+    r_early_rate = client.post("/api/student/ratings", json={"session_id": s1, "rating": 5, "description": "early"}, headers=sara)
+    assert r_early_rate.status_code == 400
+    _assert_bilingual(r_early_rate.json()["detail"], expected_code="session_not_completed")
+
+    # Accept s1 -> accepting s2 returns 409 bilingual
+    assert client.post(f"/api/advisor/sessions/{s1}/accept", headers=adv).status_code == 200
+    r_busy = client.post(f"/api/advisor/sessions/{s2}/accept", headers=adv)
+    assert r_busy.status_code == 409
+    _assert_bilingual(r_busy.json()["detail"], expected_code="advisor_session_busy")
+
+    # Complete s1 -> completing again returns 400, posting message returns 400
+    assert client.post(f"/api/advisor/sessions/{s1}/complete", headers=adv).status_code == 200
+    r_comp_again = client.post(f"/api/advisor/sessions/{s1}/complete", headers=adv)
+    assert r_comp_again.status_code == 400
+    _assert_bilingual(r_comp_again.json()["detail"], expected_code="session_already_completed")
+
+    r_after = client.post(f"/api/chat/sessions/{s1}/messages", json={"content": "hello"}, headers=sara)
+    assert r_after.status_code == 400
+    _assert_bilingual(r_after.json()["detail"], expected_code="session_completed")
+
+    # WebSocket close reasons must be bilingual and <= 123 UTF-8 bytes
+    from app.routers.chat import _WS_CLOSE_AUTH_REQUIRED, _WS_CLOSE_FORBIDDEN, _WS_CLOSE_NOT_FOUND
+
+    for reason in (_WS_CLOSE_AUTH_REQUIRED, _WS_CLOSE_FORBIDDEN, _WS_CLOSE_NOT_FOUND):
+        assert len(reason.encode("utf-8")) <= 123
+        assert any("\u0600" <= ch <= "\u06FF" for ch in reason)
+
+    # WebSocket empty & completed-session error frames are bilingual
+    sara_tok = sara["Authorization"].split(" ", 1)[1]
+    with client.websocket_connect(f"/ws/chat/{s1}?token={sara_tok}") as ws:
+        ws.send_json({"content": "   "})
+        err_empty = ws.receive_json()
+        assert err_empty["type"] == "error"
+        _assert_bilingual(err_empty, expected_code="empty_message")
+
+        ws.send_json({"content": "After completion"})
+        err_comp = ws.receive_json()
+        assert err_comp["type"] == "error"
+        _assert_bilingual(err_comp, expected_code="session_completed")
+
+
+def test_student_and_rag_bilingual_errors(client: TestClient):
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # Whitespace prompt & guide question
+    r_sp = client.post("/api/student/build-schedule", json={"prompt": "   ", "lang": "ar"}, headers=sara)
+    assert r_sp.status_code == 400
+    _assert_bilingual(r_sp.json()["detail"], expected_code="empty_schedule_prompt")
+
+    r_gq = client.post("/api/student/ask-guide", json={"question": "   "}, headers=sara)
+    assert r_gq.status_code == 400
+    _assert_bilingual(r_gq.json()["detail"], expected_code="empty_guide_question")
+
+    r_wi = client.post("/api/student/what-if", json={"postpone_or_fail_codes": ["  "]}, headers=sara)
+    assert r_wi.status_code == 400
+    _assert_bilingual(r_wi.json()["detail"], expected_code="empty_what_if_codes")
+
+    r_scale = client.get("/api/student/plans/1/verify-gpa?scale=invalid", headers=sara)
+    assert r_scale.status_code == 400
+    _assert_bilingual(r_scale.json()["detail"], expected_code="invalid_grading_scale")
+
+    r_plan404 = client.get("/api/student/plans/9999/verify-gpa?scale=northfield_4_0", headers=sara)
+    assert r_plan404.status_code == 404
+    _assert_bilingual(r_plan404.json()["detail"], expected_code="plan_not_found")
+
+    r_cr = client.post("/api/student/advisor-reviews", json={"requested_credits": 30}, headers=sara)
+    assert r_cr.status_code == 400
+    _assert_bilingual(r_cr.json()["detail"], expected_code="invalid_requested_credits")
+
+    # Fresh student without confirmed plan gets bilingual 400
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": "noplan@hu.edu.jo", "password": "Password123!", "full_name": "No Plan"},
+    )
+    assert reg.status_code == 201
+    hdr = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    for method, path, payload in [
+        ("GET", "/api/student/what-can-i-take", None),
+        ("POST", "/api/student/build-schedule", {"prompt": "بدي 15 ساعة", "lang": "ar"}),
+        ("POST", "/api/student/what-if", {"postpone_or_fail_codes": ["1910011100"]}),
+    ]:
+        r = client.request(method, path, json=payload, headers=hdr)
+        assert r.status_code == 400
+        _assert_bilingual(r.json()["detail"], expected_code="confirmed_plan_required")
+
+    # RAG out-of-scope refusal is bilingual with verified Art. 19 citation
+    r_oos = client.post("/api/student/ask-guide", json={"question": "وين موقف الباصات؟"}, headers=sara)
+    assert r_oos.status_code == 200
+    d = r_oos.json()
+    assert d["covered"] is False
+    assert d["answer_ar"].strip() and d["answer_en"].strip()
+    assert d["referral_citation"]["article"] == 19
+    assert d["referral_citation"]["verified_verbatim"] is True
+
+    # arabic.py OCR warning is bilingual
+    from app.arabic import term_code_ocr_fix
+
+    fixed, warns = term_code_ocr_fix("1910O11100")
+    assert fixed == "1910011100"
+    assert warns and any("\u0600" <= ch <= "\u06FF" for ch in warns[0])

@@ -19,6 +19,7 @@ from ..db import db_session, log_audit, utc_now
 from ..rag import index_guide_articles
 from ..security import require_admin, safe_sha256
 from ..validator import validate_upload
+from .errors import bilingual_detail, enrich_validation_error, raise_bilingual_error
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -47,7 +48,15 @@ def list_datasets(admin: dict = Depends(require_admin)):
 
 @router.post("/datasets", status_code=201)
 def create_dataset(body: CreateDatasetRequest, admin: dict = Depends(require_admin)):
-    slug = re.sub(r"[^a-z0-9]+", "-", body.label_en.lower()).strip("-") or "dataset"
+    label_en = body.label_en.strip()
+    if not label_en:
+        raise_bilingual_error(
+            400,
+            "Dataset name cannot be empty. Please provide a label.",
+            "لا يمكن أن يكون اسم مجموعة البيانات فارغاً. يرجى إدخال تسمية واضحة.",
+            code="empty_dataset_label",
+        )
+    slug = re.sub(r"[^a-z0-9]+", "-", label_en.lower()).strip("-") or "dataset"
     with db_session() as conn:
         base_slug = slug
         i = 1
@@ -71,7 +80,12 @@ def set_default_dataset(dataset_id: int, admin: dict = Depends(require_admin)):
     with db_session() as conn:
         exists = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
         if not exists:
-            raise HTTPException(status_code=404, detail="Dataset not found")
+            raise_bilingual_error(
+                404,
+                f"Dataset #{dataset_id} was not found.",
+                f"مجموعة البيانات رقم #{dataset_id} غير موجودة.",
+                code="dataset_not_found",
+            )
         conn.execute("UPDATE datasets SET is_default = 0")
         conn.execute("UPDATE datasets SET is_default = 1 WHERE id = ?", (dataset_id,))
         log_audit(conn, actor_id=admin["id"], actor_role="admin", action="set_default_dataset", resource_type="dataset", resource_id=str(dataset_id))
@@ -87,7 +101,12 @@ async def upload_global_kb_file(
 ):
     """Admin Global Knowledge Base upload (catalog | timetable | guide) with 2-stage validation."""
     if slot not in {"catalog", "timetable", "guide"}:
-        raise HTTPException(status_code=400, detail="Invalid slot. Must be 'catalog', 'timetable', or 'guide'.")
+        raise_bilingual_error(
+            400,
+            "Invalid upload slot. Choose 'catalog', 'timetable', or 'guide'.",
+            "نوع الملف غير صالح. يرجى اختيار دليل المواد (catalog) أو الجدول الدراسي (timetable) أو دليل التسجيل (guide).",
+            code="invalid_upload_slot",
+        )
 
     raw = await file.read()
     filename = file.filename or f"{slot}.dat"
@@ -99,7 +118,7 @@ async def upload_global_kb_file(
                 action=f"upload_{slot}_rejected", resource_type="dataset", resource_id=str(dataset_id),
                 status="rejected", detail={"filename": filename, "validation": validation},
             )
-        raise HTTPException(status_code=400, detail=validation)
+        raise HTTPException(status_code=400, detail=enrich_validation_error(validation))
 
     sha = safe_sha256(raw)
     warnings: list[str] = []
@@ -109,7 +128,12 @@ async def upload_global_kb_file(
     with db_session() as conn:
         ds = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
         if not ds:
-            raise HTTPException(status_code=404, detail="Dataset not found")
+            raise_bilingual_error(
+                404,
+                f"Dataset #{dataset_id} was not found. Select an existing dataset and try again.",
+                f"مجموعة البيانات رقم #{dataset_id} غير موجودة. يرجى اختيار مجموعة بيانات صالحة والمحاولة مرة أخرى.",
+                code="dataset_not_found",
+            )
         try:
             if slot == "catalog":
                 rows, warnings = load_catalog_csv_bytes(raw)
@@ -132,7 +156,15 @@ async def upload_global_kb_file(
                 action=f"parse_{slot}_failed", resource_type="dataset", resource_id=str(dataset_id),
                 status="rejected", detail={"error": str(exc)},
             )
-            raise HTTPException(status_code=400, detail={"ok": False, "stage": 2, "error": str(exc)}) from exc
+            raise HTTPException(
+                status_code=400,
+                detail=bilingual_detail(
+                    f"Could not parse the uploaded {slot} file: {exc}",
+                    f"تعذّرت قراءة ملف ({slot}) المرفوع. يرجى التحقق من تنسيق الأعمدة والمحتوى والمحاولة مرة أخرى.",
+                    code="parse_failed",
+                    extra={"ok": False, "stage": 2},
+                ),
+            ) from exc
 
         # Persist isolated read-only copy (never executable)
         stored_name = f"admin_ds{dataset_id}_{slot}_{sha[:10]}.dat"
