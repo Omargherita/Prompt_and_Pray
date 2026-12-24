@@ -1,6 +1,7 @@
 "use client";
 
-import { CircleCheck, Clock3, Layers } from "lucide-react";
+import { CircleCheck, Clock3 } from "lucide-react";
+import { Timestamp } from "@/components/Timestamp";
 import { useI18n } from "@/lib/i18n";
 import React, { useEffect, useState } from "react";
 
@@ -41,31 +42,58 @@ export default function StudentPage() {
   const [eligible, setEligible] = useState<EligibilityCourse[]>([]);
   const [eligFilter, setEligFilter] = useState<string>("all");
 
-  const [customPrompt, setCustomPrompt] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("");
   const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
   const dataset = datasets.find((d) => d.id === confirmedPlan?.dataset_id);
   const summer = dataset?.semester_type === "summer";
-  const creditOptions = summer ? [3, 6, 9] : [9, 12, 15, 18];
-  const [requestedCredits, setOptCredits] = useState("");
-  const optCredits = creditOptions.includes(Number(requestedCredits))
-    ? requestedCredits
-    : summer
-      ? "9"
-      : "15";
-  const [optNo8, setOptNo8] = useState(true);
-  const [optThuFree, setOptThuFree] = useState(true);
-  const parts = [
-    lang === "ar"
-      ? `بدي أسجل ${optCredits} ساعة هالفصل`
-      : `I want ${optCredits} credit hours`,
-  ];
-  if (optNo8)
-    parts.push(lang === "ar" ? "وما بدي محاضرات الساعة 8" : "no 8 AM lectures");
-  if (optThuFree)
-    parts.push(
-      lang === "ar" ? "والخميس فاضي إذا بتقدر" : "Thursday free if possible",
-    );
-  const prompt = customPrompt ?? parts.join(lang === "ar" ? "، " : ", ");
+  const scheduleChips = (
+    summer
+      ? [
+          {
+            label: ar ? "6 ساعات" : "6 credits",
+            text: ar ? "بدي أسجل 6 ساعات هالفصل" : "I want 6 credit hours",
+          },
+          {
+            label: ar ? "9 ساعات" : "9 credits",
+            text: ar ? "بدي أسجل 9 ساعات هالفصل" : "I want 9 credit hours",
+          },
+        ]
+      : [
+          {
+            label: ar ? "12 ساعة (فصل خفيف)" : "12 credits (lighter)",
+            text: ar ? "بدي أسجل 12 ساعة (فصل خفيف)" : "I want 12 credit hours (lighter semester)",
+          },
+          {
+            label: ar ? "15 ساعة" : "15 credits",
+            text: ar ? "بدي أسجل 15 ساعة هالفصل" : "I want 15 credit hours",
+          },
+          {
+            label: ar ? "18 ساعة" : "18 credits",
+            text: ar ? "بدي أسجل 18 ساعة هالفصل" : "I want 18 credit hours",
+          },
+        ]
+  ).concat([
+    {
+      label: ar ? "بدون محاضرات الثامنة" : "Avoid 8 AM",
+      text: ar ? "وما بدي محاضرات الساعة 8" : "no 8 AM lectures",
+    },
+    {
+      label: ar ? "أفضل الخميس فارغًا" : "Prefer Thursdays off",
+      text: ar ? "والخميس فاضي إذا بتقدر" : "Thursday free if possible",
+    },
+    {
+      label: ar ? "أقل عدد أيام دوام" : "Fewest campus days",
+      text: ar ? "بأقل عدد أيام دوام ممكن في الجامعة" : "fewest campus days possible",
+    },
+  ]);
+  const appendPromptChip = (snippet: string) => {
+    setPrompt((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return snippet;
+      if (trimmed.includes(snippet)) return trimmed;
+      return `${trimmed}${ar ? "، " : ", "}${snippet}`;
+    });
+  };
 
   const [liveVerify, setLiveVerify] = useState<
     StudyPlan["gpa_verification"] | null
@@ -101,6 +129,12 @@ export default function StudentPage() {
     text: string;
   } | null>(null);
   const [ratedId, setRatedId] = useState<number | null>(null);
+  const [advisorSubTab, setAdvisorSubTab] = useState<"current" | "archive">(
+    "current",
+  );
+  const [selectedArchiveId, setSelectedArchiveId] = useState<number | null>(
+    null,
+  );
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState("");
   const [syncFailed, setSyncFailed] = useState(false);
@@ -328,27 +362,51 @@ export default function StudentPage() {
   const activeChat = chatSessions?.find(
     (s) => s.status === "waiting" || s.status === "active",
   );
-  const latestCompleted = chatSessions?.find((s) => s.status === "completed");
+  const completedSessions = (chatSessions ?? []).filter(
+    (s) => s.status === "completed",
+  );
+  const unratedCompleted = completedSessions.find((s) => !s.my_rating);
+  const selectedArchive =
+    completedSessions.find((s) => s.id === selectedArchiveId) ?? null;
 
   const rating =
-    ratingDraft && ratingDraft.id === latestCompleted?.id
+    ratingDraft && ratingDraft.id === unratedCompleted?.id
       ? ratingDraft
       : {
-          id: latestCompleted?.id ?? 0,
-          value: latestCompleted?.my_rating ?? 0,
-          text: latestCompleted?.my_rating_description ?? "",
+          id: unratedCompleted?.id ?? 0,
+          value: unratedCompleted?.my_rating ?? 0,
+          text: unratedCompleted?.my_rating_description ?? "",
         };
   const submitRating = () =>
     saveChat(async () => {
+      const submittedId = rating.id;
+      const submittedValue = rating.value;
+      const submittedText = rating.text;
       await apiFetch("/api/student/ratings", {
         method: "POST",
         body: JSON.stringify({
-          session_id: rating.id,
-          rating: rating.value,
-          description: rating.text,
+          session_id: submittedId,
+          rating: submittedValue,
+          description: submittedText,
         }),
       });
-      setRatedId(rating.id);
+      setChatSessions((prev) =>
+        prev
+          ? prev.map((s) =>
+              s.id === submittedId
+                ? {
+                    ...s,
+                    my_rating: submittedValue,
+                    my_rating_description: submittedText,
+                  }
+                : s,
+            )
+          : prev,
+      );
+      setRatingDraft(null);
+      setRatedId(submittedId);
+      setSelectedArchiveId(submittedId);
+      setAdvisorSubTab("archive");
     });
 
   const tabs: Tab[] = ["plan", "eligible", "schedule", "whatif", "advisor"];
@@ -430,7 +488,6 @@ export default function StudentPage() {
             cmp?.computed_gpa.toFixed(2) ?? "—",
             st.completed_hours,
             st.in_progress_hours,
-            summer ? 9 : st.max_credits,
           ].map((n, i) => (
             <div key={i}>
               <div>
@@ -440,7 +497,6 @@ export default function StudentPage() {
                       t("gpa"),
                       t("completedHours"),
                       t("inProgressHours"),
-                      t("maxCredits"),
                     ][i]
                   }
                 </small>
@@ -465,10 +521,8 @@ export default function StudentPage() {
                 </svg>
               ) : i === 1 ? (
                 <CircleCheck />
-              ) : i === 2 ? (
-                <Clock3 />
               ) : (
-                <Layers />
+                <Clock3 />
               )}
             </div>
           ))}
@@ -782,68 +836,39 @@ export default function StudentPage() {
         <>
           <article>
             <form className="stack" onSubmit={runBuildSchedule}>
-              <div className="actions">
-                <label>
-                  {ar ? "الساعات المطلوبة" : "Target credits"}
-                  <select
-                    value={optCredits}
-                    onChange={(e) => {
-                      setOptCredits(e.target.value);
-                      setCustomPrompt(null);
-                    }}
-                  >
-                    {creditOptions.map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={optNo8}
-                    onChange={(e) => {
-                      setOptNo8(e.target.checked);
-                      setCustomPrompt(null);
-                    }}
-                  />
-                  {ar ? "بدون محاضرات الثامنة" : "Avoid 8 AM"}
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={optThuFree}
-                    onChange={(e) => {
-                      setOptThuFree(e.target.checked);
-                      setCustomPrompt(null);
-                    }}
-                  />
-                  {ar ? "أفضل الخميس فارغًا" : "Prefer Thursdays off"}
-                </label>
-              </div>
               <label>
                 {ar ? "طلب الجدول" : "Schedule request"}
                 <textarea
                   required
                   value={prompt}
-                  onChange={(e) => setCustomPrompt(e.target.value)}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder={
+                    ar
+                      ? "اكتب تفضيلاتك للجدول أو اختر من الاقتراحات بالأسفل..."
+                      : "Describe your schedule preferences, or tap a suggestion below..."
+                  }
                   dir="auto"
                 />
               </label>
-              <div className="actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOptCredits(summer ? "6" : "12");
-                    setCustomPrompt(null);
-                  }}
-                >
-                  {ar ? "فصل خفيف" : "Lighter semester"}
-                </button>
-                <button type="button" onClick={() => setCustomPrompt(null)}>
-                  {ar ? "استخدم الخيارات أعلاه" : "Use selected options"}
-                </button>
+              <div
+                className="actions"
+                role="group"
+                aria-label={ar ? "اقتراحات سريعة" : "Quick suggestions"}
+              >
+                {scheduleChips.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => appendPromptChip(chip.text)}
+                  >
+                    + {chip.label}
+                  </button>
+                ))}
               </div>
-              <button className="primary" disabled={schedLoading}>
+              <button
+                className="primary"
+                disabled={schedLoading || !prompt.trim()}
+              >
                 {t("buildScheduleBtn")}
               </button>
             </form>
@@ -932,6 +957,31 @@ export default function StudentPage() {
       )}
       {tab === "advisor" && (
         <>
+          <div
+            className="segments"
+            role="tablist"
+            aria-label={ar ? "أقسام الإرشاد" : "Advising views"}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={advisorSubTab === "current"}
+              aria-pressed={advisorSubTab === "current"}
+              onClick={() => setAdvisorSubTab("current")}
+            >
+              {ar ? "الجلسة الحالية" : "Current session"}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={advisorSubTab === "archive"}
+              aria-pressed={advisorSubTab === "archive"}
+              onClick={() => setAdvisorSubTab("archive")}
+            >
+              {ar ? "أرشيف الجلسات" : "Past sessions"} (
+              {completedSessions.length})
+            </button>
+          </div>
           {(syncFailed || chatError) && (
             <p role="alert">
               {chatError ||
@@ -940,96 +990,182 @@ export default function StudentPage() {
                   : "Unable to refresh. Retrying.")}
             </p>
           )}
-          {activeChat ? (
-            <article className="stack">
-              <h2>
-                <bdi>{activeChat.topic}</bdi>
-              </h2>
-              <small>
-                {activeChat.status === "waiting"
-                  ? ar
-                    ? "بانتظار المرشد"
-                    : "Waiting for advisor"
-                  : ar
-                    ? "جلسة نشطة"
-                    : "In session"}
-              </small>
-              {consent(
-                !!activeChat.share_name_consent,
-                !!activeChat.share_grades_consent,
-                (a, b) => toggleLiveConsent(activeChat.id, a, b),
-              )}
-              <ChatPanel
-                key={activeChat.id}
-                sessionId={activeChat.id}
-                sessionStatus={activeChat.status}
-                currentRole="student"
-              />
-            </article>
-          ) : (
-            chatSessions && (
-              <article className="stack">
-                <label>
-                  {ar ? "موضوع الجلسة" : "Session topic"}
-                  <input
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
+          {advisorSubTab === "current" && (
+            <>
+              {activeChat ? (
+                <article className="stack">
+                  <h2>
+                    <bdi>{activeChat.topic}</bdi>
+                  </h2>
+                  <small>
+                    {activeChat.status === "waiting"
+                      ? ar
+                        ? "بانتظار المرشد"
+                        : "Waiting for advisor"
+                      : ar
+                        ? "جلسة نشطة"
+                        : "In session"}
+                  </small>
+                  {consent(
+                    !!activeChat.share_name_consent,
+                    !!activeChat.share_grades_consent,
+                    (a, b) => toggleLiveConsent(activeChat.id, a, b),
+                  )}
+                  <ChatPanel
+                    key={activeChat.id}
+                    sessionId={activeChat.id}
+                    sessionStatus={activeChat.status}
+                    currentRole="student"
                   />
-                </label>
-                <p>{t("privacyDefault")}</p>
-                {consent(shareName, shareGrades, (a, b) => {
-                  setShareName(a);
-                  setShareGrades(b);
-                })}
-                <button
-                  className="primary"
-                  disabled={chatBusy || syncFailed}
-                  onClick={startAdvisorChat}
-                >
-                  {ar ? "طلب جلسة" : "Request session"}
-                </button>
-              </article>
-            )
-          )}
-          {latestCompleted && (
-            <article className="stack">
-              <h2>
-                {t("ratingTitle")} · <bdi>{latestCompleted.topic}</bdi>
-              </h2>
-              <div className="actions">
-                {[1, 2, 3, 4, 5].map((value) => (
-                  <button
-                    key={value}
-                    aria-pressed={value === rating.value}
-                    onClick={() => {
-                      setRatingDraft({ ...rating, value });
+                </article>
+              ) : (
+                chatSessions && (
+                  <article className="stack">
+                    <label>
+                      {ar ? "موضوع الجلسة" : "Session topic"}
+                      <input
+                        value={topic}
+                        onChange={(e) => setTopic(e.target.value)}
+                      />
+                    </label>
+                    <p>{t("privacyDefault")}</p>
+                    {consent(shareName, shareGrades, (a, b) => {
+                      setShareName(a);
+                      setShareGrades(b);
+                    })}
+                    <button
+                      className="primary"
+                      disabled={chatBusy || syncFailed}
+                      onClick={startAdvisorChat}
+                    >
+                      {ar ? "طلب جلسة" : "Request session"}
+                    </button>
+                  </article>
+                )
+              )}
+              {unratedCompleted && (
+                <article className="stack">
+                  <h2>
+                    {t("ratingTitle")} · <bdi>{unratedCompleted.topic}</bdi>
+                  </h2>
+                  <div className="actions">
+                    {[1, 2, 3, 4, 5].map((value) => (
+                      <button
+                        type="button"
+                        key={value}
+                        aria-pressed={value === rating.value}
+                        onClick={() => {
+                          setRatingDraft({ ...rating, value });
+                          setRatedId(null);
+                        }}
+                      >
+                        {value} ★
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    aria-label={t("ratingTitle")}
+                    value={rating.text}
+                    onChange={(e) => {
+                      setRatingDraft({ ...rating, text: e.target.value });
                       setRatedId(null);
                     }}
+                  />
+                  <button
+                    className="primary"
+                    disabled={chatBusy || !rating.value}
+                    onClick={submitRating}
                   >
-                    {value} ★
+                    {t("submitRating")}
                   </button>
-                ))}
-              </div>
-              <textarea
-                aria-label={t("ratingTitle")}
-                value={rating.text}
-                onChange={(e) => {
-                  setRatingDraft({ ...rating, text: e.target.value });
-                  setRatedId(null);
-                }}
-              />
-              <button
-                disabled={chatBusy || !rating.value}
-                onClick={submitRating}
-              >
-                {t("submitRating")}
-              </button>
-              {ratedId === rating.id && (
-                <small role="status">
-                  {ar ? "حُفظ التقييم" : "Rating saved"}
-                </small>
+                </article>
               )}
-            </article>
+            </>
+          )}
+          {advisorSubTab === "archive" && (
+            <>
+              {ratedId != null && (
+                <p role="status">
+                  {ar
+                    ? "تم حفظ التقييم ونقل الجلسة إلى الأرشيف."
+                    : "Rating saved and session moved to archive."}
+                </p>
+              )}
+              {selectedArchive && (
+                <article className="stack">
+                  <div className="row">
+                    <h2>
+                      <bdi>{selectedArchive.topic}</bdi>
+                    </h2>
+                    <button
+                      type="button"
+                      className="plain"
+                      onClick={() => setSelectedArchiveId(null)}
+                    >
+                      {ar ? "إغلاق" : "Close"}
+                    </button>
+                  </div>
+                  <div className="row">
+                    <small>
+                      <Timestamp value={selectedArchive.completed_at} />
+                    </small>
+                    {selectedArchive.my_rating ? (
+                      <em>
+                        <Bidi>{selectedArchive.my_rating} / 5 ★</Bidi>
+                      </em>
+                    ) : (
+                      <em>{ar ? "غير مقيّمة" : "Not rated"}</em>
+                    )}
+                  </div>
+                  {selectedArchive.my_rating_description && (
+                    <p dir="auto">{selectedArchive.my_rating_description}</p>
+                  )}
+                  <ChatPanel
+                    key={selectedArchive.id}
+                    sessionId={selectedArchive.id}
+                    sessionStatus="completed"
+                    currentRole="student"
+                  />
+                </article>
+              )}
+              {completedSessions.length ? (
+                completedSessions.map((s) => (
+                  <button
+                    type="button"
+                    className="plain row"
+                    key={s.id}
+                    aria-pressed={selectedArchive?.id === s.id}
+                    onClick={() =>
+                      setSelectedArchiveId((cur) => (cur === s.id ? null : s.id))
+                    }
+                  >
+                    <div>
+                      <strong>
+                        <bdi>{s.topic}</bdi>
+                      </strong>
+                      <small>
+                        <Timestamp value={s.completed_at} />
+                      </small>
+                    </div>
+                    <em>
+                      {s.my_rating ? (
+                        <Bidi>{s.my_rating} / 5 ★</Bidi>
+                      ) : ar ? (
+                        "غير مقيّمة"
+                      ) : (
+                        "Not rated"
+                      )}
+                    </em>
+                  </button>
+                ))
+              ) : (
+                <p>
+                  {ar
+                    ? "لا توجد جلسات سابقة في الأرشيف بعد."
+                    : "No past advising sessions yet."}
+                </p>
+              )}
+            </>
           )}
         </>
       )}
