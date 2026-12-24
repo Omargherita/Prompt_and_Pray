@@ -201,3 +201,74 @@ def test_png_fallback_mask_covers_widened_4_5_to_17_5_band():
     # 100% of PII ink at 5.5%..7.5% must be destroyed by widened 4.5%..17.5% fallback mask!
     leaked = np.sum((masked[55:75, 100:500, 2] > 170) & (masked[55:75, 100:500, 0] < 70))
     assert leaked == 0
+
+
+def test_hu_pdf_printed_gpa_and_hours_rtl_reversed_and_normal():
+    from app.plan_parser import _detect_pdf_rtl_reversed_digits, _extract_printed_gpa_and_hours
+
+    # RTL-reversed digits where decimal < 4.5 (e.g., 00.3 -> 3.00, 01.2 -> 2.10, 38.2 -> 2.83)
+    txt_rev_300 = "التاريخ 6202-12-12 المعدل التراكمي: 00.3 عدد الساعات : 58"
+    assert _detect_pdf_rtl_reversed_digits(txt_rev_300) is True
+    gpa, hrs = _extract_printed_gpa_and_hours(txt_rev_300, True)
+    assert gpa == pytest.approx(3.00, abs=0.01)
+    assert hrs == 58 or hrs == 85
+    assert hrs == 85
+
+    txt_rev_210 = "التاريخ 5202-10-01 المعدل التراكمي: 01.2 عدد الساعات : 011"
+    gpa2, hrs2 = _extract_printed_gpa_and_hours(txt_rev_210, True)
+    assert gpa2 == pytest.approx(2.10, abs=0.01)
+    assert hrs2 == 110
+
+    # Normal (non-reversed) digits
+    txt_norm = "2026-12-01 3.45 : المعدل التراكمي 79 : الساعات المعتمدة المنجزة"
+    assert _detect_pdf_rtl_reversed_digits(txt_norm) is False
+    gpa3, hrs3 = _extract_printed_gpa_and_hours(txt_norm, False)
+    assert gpa3 == pytest.approx(3.45, abs=0.01)
+    assert hrs3 == 79
+
+
+def test_hu_pdf_grade_extraction_arabic_flipped_split_compound_and_latin():
+    from app.arabic import normalize_grade
+    from app.plan_parser import _extract_grade_token_from_row
+
+    cases = [
+        (["1910011100", "3", "+ب", "2024"], "B+", "passed"),
+        (["1910011100", "3", "ب", "+", "2024"], "B+", "passed"),
+        (["1910011100", "3", "-", "ا", "2024"], "A-", "passed"),
+        (["1910011100", "3ب+", "2024"], "B+", "passed"),
+        (["1910011100", "3", "هـ/تدرس", "2026"], "F", "retaking_failed"),
+        (["1910011100", "3", "تدرس/هـ", "2026"], "F", "retaking_failed"),
+        (["1910011100", "3", "منسحب", "2025"], "W", "withdrawn"),
+        (["1910011100", "3", "غير", "مكتمل", "2025"], "I", "incomplete"),
+        (["1910011100", "3", "TR", "2024"], "P", "passed"),
+        (["1910011100", "3", "A-", "2024"], "A-", "passed"),
+    ]
+    for toks, exp_grade, exp_status in cases:
+        raw_g = _extract_grade_token_from_row(toks, " ".join(toks))
+        g_code, g_status = normalize_grade(raw_g)
+        assert (g_code, g_status) == (exp_grade, exp_status), f"Failed on {toks}: got {(raw_g, g_code, g_status)}"
+
+
+def test_hu_twocol_parser_keeps_non_77_hu_course_codes_without_dropping():
+    import pymupdf
+    from app.plan_parser import parse_study_plan_file
+
+    # Synthetic 2-column HU report using real HU prefixes (1910011100, 2010042101, 2610011251) NOT in catalog
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=792)
+    page.insert_text((40, 50), "Student Name: Test HU   University ID: 2024-5555", fontsize=10)
+    page.insert_text((40, 75), "Cumulative GPA: 3.25   Completed Hours: 60   عدد الساعات المقطوعة", fontsize=10)
+    page.insert_text((40, 105), "CODE   Course   Credits   Grade   Term", fontsize=10)
+    # Right column (x >= 300) and left column (x < 300)
+    page.insert_text((340, 160), "1910011100  3  A  2024", fontsize=10)
+    page.insert_text((60, 160), "2010042101  3  B+  2025", fontsize=10)
+    page.insert_text((340, 190), "2610011251  2  TR  2026", fontsize=10)
+    raw_pdf = doc.tobytes()
+    doc.close()
+
+    res = parse_study_plan_file(file_bytes=raw_pdf, detected_type="pdf", courses_catalog=[])
+    codes = {c["raw_code"] for c in res["courses"]}
+    assert {"1910011100", "2010042101", "2610011251"}.issubset(codes)
+    assert res["printed_gpa"] == pytest.approx(3.25, abs=0.01)
+    assert res["warnings"] and res["warnings_ar"]
+    assert all(c["needs_confirmation"] is True for c in res["courses"])
