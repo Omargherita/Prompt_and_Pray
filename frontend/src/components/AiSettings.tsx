@@ -74,10 +74,26 @@ export function AiSettings() {
       setModels([]);
       setModelsSource(null);
       setModelsError("");
+      setFetchingModels(false);
       return;
     }
     setFetchingModels(true);
     setModelsError("");
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, 15000);
+    const onParentAbort = () => timeoutController.abort();
+    if (signal) {
+      if (signal.aborted) {
+        window.clearTimeout(timer);
+        setFetchingModels(false);
+        return;
+      }
+      signal.addEventListener("abort", onParentAbort, { once: true });
+    }
     try {
       const res = await apiFetch<{
         provider: string;
@@ -85,7 +101,7 @@ export function AiSettings() {
         models: { id: string; label: string }[];
       }>("/api/admin/ai-models", {
         method: "POST",
-        signal,
+        signal: timeoutController.signal,
         body: JSON.stringify({
           mode: targetMode,
           cli_binary: targetCli,
@@ -101,9 +117,17 @@ export function AiSettings() {
       if (!signal?.aborted) {
         setModels([]);
         setModelsSource(null);
-        setModelsError(errorText(e, lang));
+        setModelsError(
+          timedOut
+            ? ar
+              ? "انتهت مهلة جلب النماذج (15 ثانية). تحقق من الوكيل المحلي أو أدخل اسم النموذج يدويًا."
+              : "Fetching models timed out (15s). Check the local agent or enter a model ID manually."
+            : errorText(e, lang),
+        );
       }
     } finally {
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
       if (!signal?.aborted) setFetchingModels(false);
     }
   };
@@ -124,6 +148,7 @@ export function AiSettings() {
       setModels([]);
       setModelsSource(null);
       setModelsError("");
+      setFetchingModels(false);
       return;
     }
     const controller = new AbortController();
