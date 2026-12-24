@@ -30,9 +30,10 @@ export default function RootLayout({
     <html
       lang="ar"
       dir="rtl"
+      suppressHydrationWarning
       className={`${arabicFont.variable} ${latinFont.variable}`}
     >
-      <body className="hu">
+      <body className="hu" suppressHydrationWarning>
         <I18nProvider>{children}</I18nProvider>
       </body>
     </html>
