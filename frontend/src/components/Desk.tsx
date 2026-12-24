@@ -100,7 +100,11 @@ export function Desk({
           <div className="heading">
             <small>{role}</small>
             <h1>{items[index]}</h1>
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <p role="alert" dir="auto">
+                {error}
+              </p>
+            )}
             {busy && (
               <small role="status">
                 {lang === "ar" ? "جارٍ التنفيذ…" : "Working…"}

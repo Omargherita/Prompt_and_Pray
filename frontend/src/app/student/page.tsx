@@ -13,6 +13,7 @@ import { Bidi } from "@/components/BidiText";
 
 import { WeeklyTimetable } from "@/components/WeeklyTimetable";
 import { ChatPanel } from "@/components/ChatPanel";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { apiFetch, errorText } from "@/lib/api";
 
 import type {
@@ -44,8 +45,12 @@ export default function StudentPage() {
   const [pendingPlan, setPendingPlan] = useState<StudyPlan | null>(null);
   const [editRows, setEditRows] = useState<PlanCourse[]>([]);
   const [uploadStatus, setUploadStatus] = useState<string>("");
-  const [uploadErr, setUploadErr] = useState<string>("");
+  const [uploadErr, setUploadErr] = useState<unknown>(null);
   const [uploading, setUploading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
 
   const [eligible, setEligible] = useState<EligibilityCourse[]>([]);
   const [eligFilter, setEligFilter] = useState<string>("all");
@@ -221,7 +226,7 @@ export default function StudentPage() {
     if (user) run(refreshAll);
   }, [user]);
   const handlePlanUpload = async (file: File) => {
-    setUploadErr("");
+    setUploadErr(null);
     setUploadStatus("");
     setUploading(true);
     try {
@@ -243,7 +248,7 @@ export default function StudentPage() {
       );
       setTab("plan");
     } catch (err) {
-      setUploadErr(errorText(err, lang));
+      setUploadErr(err);
     } finally {
       setUploading(false);
     }
@@ -484,16 +489,11 @@ export default function StudentPage() {
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   );
-  const deleteButton = (id: number) => (
+  const deleteButton = (id: number, name: string) => (
     <button
+      type="button"
       disabled={busy}
-      onClick={() => {
-        if (confirm(ar ? "هل تريد حذف هذه الخطة؟" : "Delete this study plan?"))
-          run(async () => {
-            await handleDeletePlan(id);
-            setUploadStatus("");
-          });
-      }}
+      onClick={() => setDeleteTarget({ id, name })}
     >
       {t("deletePlan")}
     </button>
@@ -613,7 +613,11 @@ export default function StudentPage() {
               </label>
             </article>
           )}
-          {uploadErr && <p role="alert">{uploadErr}</p>}
+          {uploadErr != null && (
+            <p role="alert" dir="auto">
+              {errorText(uploadErr, lang)}
+            </p>
+          )}
           {uploadStatus && <p role="status">{uploadStatus}</p>}
           {pendingPlan && (
             <article className="stack">
@@ -692,7 +696,7 @@ export default function StudentPage() {
                 >
                   {t("confirmPlan")}
                 </button>
-                {deleteButton(pendingPlan.id)}
+                {deleteButton(pendingPlan.id, pendingPlan.original_filename)}
               </div>
             </article>
           )}
@@ -702,7 +706,7 @@ export default function StudentPage() {
                 <h2>
                   <bdi>{confirmedPlan.original_filename}</bdi>
                 </h2>
-                {deleteButton(confirmedPlan.id)}
+                {deleteButton(confirmedPlan.id, confirmedPlan.original_filename)}
               </div>
               <small>
                 {dataset && datasetLabel(dataset, lang)} ·{" "}
@@ -803,7 +807,7 @@ export default function StudentPage() {
             .map((p) => (
               <article className="row" key={p.id}>
                 <bdi>{p.original_filename}</bdi>
-                {deleteButton(p.id)}
+                {deleteButton(p.id, p.original_filename)}
               </article>
             ))}
         </>
@@ -1045,7 +1049,11 @@ export default function StudentPage() {
               </div>
             )}
           </div>
-          {schedErr && <p role="alert">{schedErr}</p>}
+          {schedErr && (
+            <p role="alert" dir="auto">
+              {schedErr}
+            </p>
+          )}
           <form className="stack schedule-composer" onSubmit={runBuildSchedule}>
             <div className="actions">
               <textarea
@@ -1357,6 +1365,34 @@ export default function StudentPage() {
           )}
         </>
       )}
+      <ConfirmModal
+        open={deleteTarget !== null}
+        destructive
+        busy={busy}
+        title={ar ? "حذف الخطة الدراسية" : "Delete study plan"}
+        message={
+          ar
+            ? `هل أنت متأكد من حذف الخطة «${deleteTarget?.name ?? ""}»؟ لا يمكن التراجع عن هذا الإجراء.`
+            : `Are you sure you want to delete "${deleteTarget?.name ?? ""}"? This action cannot be undone.`
+        }
+        confirmLabel={ar ? "حذف الخطة" : "Delete plan"}
+        cancelLabel={ar ? "إلغاء" : "Cancel"}
+        onCancel={() => {
+          if (!busy) setDeleteTarget(null);
+        }}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          const targetId = deleteTarget.id;
+          run(async () => {
+            try {
+              await handleDeletePlan(targetId);
+              setUploadStatus("");
+            } finally {
+              setDeleteTarget(null);
+            }
+          });
+        }}
+      />
     </Desk>
   );
 }
