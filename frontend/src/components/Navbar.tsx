@@ -32,15 +32,14 @@ export function Navbar({ user }: { user: User | null }) {
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] font-bold text-sm">
-            <svg viewBox="0 0 32 32" className="size-7" aria-hidden="true">
-              <path fill="currentColor" d="M3 5h26v3H3Zm2 5h22v17h-6V17q0-3-5-5-5 2-5 5v10H5Z" />
-            </svg>
+            <span className="text-[11px] font-extrabold tracking-tight" aria-hidden="true">HU</span>
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-sm sm:text-base font-bold text-[var(--ink)]">
               <span className="hidden sm:inline">{t("appName")}</span>
               <span className="sm:hidden">{lang === "ar" ? "مرشد التسجيل" : "Registration"}</span>
             </h1>
+            <div className="truncate text-[10px] text-[var(--ink-muted)]">{t("universityName")}</div>
             <div className="flex items-center gap-1.5 text-[11px] text-[var(--ok)]">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{t("offlineBadge")}</span>

@@ -6,8 +6,10 @@ import type { Lang } from "./types";
 const dict = {
   appName: {
     ar: "المرشد الذكي للتسجيل",
-    en: "Smart Registration Advisor",
+    en: "Hashemite University Registration Advisor",
   },
+  universityName: { ar: "الجامعة الهاشمية", en: "The Hashemite University" },
+  universityShort: { ar: "الهاشمية", en: "HU" },
   appTagline: {
     ar: "راجع المواد المتاحة، وقارن الجداول، واستشر مرشدك قبل التسجيل.",
     en: "Check which courses you can take, compare schedules and ask your advisor before you register.",

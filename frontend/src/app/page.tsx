@@ -81,7 +81,7 @@ export default function HomePage() {
         <div className="entry">
           <section className="term">
             <div>
-              <Bidi>Northfield University</Bidi>
+              <Bidi>{t("universityName")}</Bidi>
               <h2>{lang === "ar" ? "خطّط لفصلك الدراسي" : "Plan your semester"}</h2>
               <p>{t("appTagline")}</p>
             </div>
@@ -144,7 +144,7 @@ export default function HomePage() {
                     required
                     id="email" value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@northfield.edu"
+                    placeholder="name@hu.edu.jo"
                   />
                 </div>
                 <div className="space-y-1">
@@ -181,7 +181,7 @@ export default function HomePage() {
               <button key={u.email} disabled={loading} onClick={() => quickLogin(u.email, u.pw)}>
                 <span>
                   <strong>{lang === "ar" ? u.labelAr : u.labelEn}</strong>
-                  <Bidi>{u.email}</Bidi>
+                  <Bidi>{lang === "ar" ? "حساب تجريبي للجامعة الهاشمية" : "Hashemite University demo account"}</Bidi>
                 </span>
                 <small><bdi>{lang === "ar" ? u.noteAr : u.note}</bdi></small>
               </button>
