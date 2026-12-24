@@ -4,6 +4,7 @@ export type Lang = "ar" | "en";
 export interface User {
   id: number;
   email: string;
+  username?: string | null;
   full_name: string;
   university_id: string;
   role: Role;
@@ -70,6 +71,18 @@ export interface PlanCourse {
   needs_confirmation?: number | boolean;
   note?: string;
   include_in_kb?: number | boolean;
+}
+
+export type AiMode = "local_binary" | "cli_agent" | "gemini" | "claude" | "codex";
+export type CliBinary = "codex" | "gemini" | "claude";
+
+export interface AiConfig {
+  mode: AiMode;
+  cli_binary: CliBinary;
+  model: string;
+  base_url: string;
+  has_api_key: boolean;
+  detected_cli_binaries: CliBinary[];
 }
 
 export interface StandingDetail {

@@ -110,6 +110,14 @@ button svg {
   background: #65112b;
   color: white;
 }
+.ocr-needs-confirmation {
+  background: #fff4d6;
+}
+.ocr-question {
+  border-inline-start: 4px solid #b56d00;
+  background: #fff4d6;
+  padding: 10px 14px;
+}
 .plain {
   background: transparent;
   border-color: transparent;

@@ -528,6 +528,15 @@ export default function StudentPage() {
                   {m}
                 </p>
               ))}
+              {(ar
+                ? pendingPlan.questions_ar ?? pendingPlan.questions
+                : pendingPlan.questions
+              ).map((question, i) => (
+                <p className="ocr-question" key={`question-${i}`} dir="auto">
+                  <strong>{ar ? "يرجى التصحيح: " : "Please correct: "}</strong>
+                  {question}
+                </p>
+              ))}
               <PlanRows rows={editRows} update={setEditRows} />
               <button
                 onClick={() =>
@@ -1246,7 +1255,7 @@ function PlanRows({
             }
             const grade = gradeCode(c);
             return (
-              <tr key={i}>
+              <tr className={c.needs_confirmation ? "ocr-needs-confirmation" : undefined} key={i}>
                 <td data-label={headers[0]}>
                   <input
                     aria-label={headers[0]}
@@ -1330,9 +1339,9 @@ function PlanRows({
 
 function planNotices(plan: StudyPlan, ar: boolean) {
   if (!ar)
-    return [...plan.warnings, ...plan.questions, ...plan.injection_flags];
-  const notices = [...(plan.warnings_ar ?? []), ...(plan.questions_ar ?? [])];
-  if (plan.warnings.length + plan.questions.length > notices.length) {
+    return [...plan.warnings, ...plan.injection_flags];
+  const notices = [...(plan.warnings_ar ?? [])];
+  if (plan.warnings.length > notices.length) {
     const codes = plan.courses
       .filter((c) => c.needs_confirmation)
       .map((c) => c.raw_code);

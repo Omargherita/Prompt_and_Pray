@@ -9,7 +9,7 @@ import { datasetLabel } from "@/lib/datasetLabel";
 import { Bidi } from "@/components/BidiText";
 import { apiFetch } from "@/lib/api";
 
-import type { Dataset } from "@/lib/types";
+import type { AiConfig, AiMode, CliBinary, Dataset } from "@/lib/types";
 
 interface RatingRow {
   id: number;
@@ -45,9 +45,11 @@ export default function AdminPage() {
   const [ratings, setRatings] = useState<RatingRow[]>([]);
   const [ratingAvg, setRatingAvg] = useState<number | null>(null);
   const [aiLogs, setAiLogs] = useState<OutboundAiLog[]>([]);
+  const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
+  const [aiKey, setAiKey] = useState("");
 
   const loadAll = async () => {
-    const [dsRes, rRes, logRes] = await Promise.all([
+    const [dsRes, rRes, logRes, configRes] = await Promise.all([
       apiFetch<{ datasets: Dataset[] }>("/api/admin/datasets"),
       apiFetch<{
         summary: { average_rating: number | null };
@@ -56,6 +58,7 @@ export default function AdminPage() {
       apiFetch<{ logs: OutboundAiLog[] }>(
         "/api/admin/outbound-ai-logs?limit=25",
       ),
+      apiFetch<AiConfig>("/api/admin/ai-config"),
     ]);
     setDatasets(dsRes.datasets);
     if (
@@ -69,6 +72,7 @@ export default function AdminPage() {
     setRatings(rRes.ratings);
     setRatingAvg(rRes.summary.average_rating);
     setAiLogs(logRes.logs);
+    setAiConfig(configRes);
   };
 
   const [security, setSecurity] = useState<{
@@ -101,12 +105,19 @@ export default function AdminPage() {
       {...{ user, busy, error, index, select }}
       items={
         ar
-          ? ["مصادر التسجيل", "تقييمات الإرشاد", "سجل الخصوصية", "ضوابط الأمان"]
+          ? [
+              "مصادر التسجيل",
+              "تقييمات الإرشاد",
+              "سجل الخصوصية",
+              "ضوابط الأمان",
+              "إعدادات وكيل الذكاء الاصطناعي وواجهة API",
+            ]
           : [
               "Registration data",
               "Advisor feedback",
               "Privacy log",
               "Security controls",
+              "AI Agent & API Config",
             ]
       }
     >
@@ -339,6 +350,85 @@ export default function AdminPage() {
             </article>
           ))}
         </>
+      )}
+      {index === 4 && aiConfig && (
+        <article className="stack">
+          <p>
+            {ar
+              ? "اختر وكيل الذكاء الاصطناعي أو مزود واجهة برمجة التطبيقات للخادم."
+              : "Choose the server AI agent or API provider."}
+          </p>
+          <label>
+            {ar ? "وضع الذكاء الاصطناعي" : "AI mode"}
+            <select
+              value={aiConfig.mode}
+              onChange={(e) =>
+                setAiConfig({ ...aiConfig, mode: e.target.value as AiMode })
+              }
+            >
+              {[
+                ["local_binary", "Local binary"],
+                ["cli_agent", "CLI agent"],
+                ["gemini", "Gemini API"],
+                ["claude", "Claude API"],
+                ["codex", "Codex API"],
+              ].map(([value, label]) => (
+                <option value={value} key={value}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {ar ? "الملف التنفيذي المحلي" : "Local CLI binary"}
+            <select
+              value={aiConfig.cli_binary}
+              onChange={(e) =>
+                setAiConfig({ ...aiConfig, cli_binary: e.target.value as CliBinary })
+              }
+            >
+              {(["codex", "gemini", "claude"] as CliBinary[]).map((binary) => (
+                <option value={binary} key={binary}>{binary}</option>
+              ))}
+            </select>
+          </label>
+          <small>
+            {ar ? "المتوفر: " : "Detected: "}
+            {aiConfig.detected_cli_binaries.join(", ") || (ar ? "لا يوجد" : "none")}
+          </small>
+          <label>
+            {ar ? "النموذج" : "Model"}
+            <input value={aiConfig.model} onChange={(e) => setAiConfig({ ...aiConfig, model: e.target.value })} />
+          </label>
+          <label>
+            {ar ? "الرابط الأساسي" : "Base URL"}
+            <input dir="ltr" value={aiConfig.base_url} onChange={(e) => setAiConfig({ ...aiConfig, base_url: e.target.value })} />
+          </label>
+          <label>
+            {ar ? "مفتاح API" : "API key"}
+            <input
+              dir="ltr"
+              type="password"
+              value={aiKey}
+              placeholder={aiConfig.has_api_key ? (ar ? "مفتاح محفوظ (اتركه دون تغيير)" : "Key saved (leave blank to keep)") : undefined}
+              onChange={(e) => setAiKey(e.target.value)}
+            />
+          </label>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                const updated = await apiFetch<AiConfig>("/api/admin/ai-config", {
+                  method: "PUT",
+                  body: JSON.stringify({ ...aiConfig, ...(aiKey ? { api_key: aiKey } : {}) }),
+                });
+                setAiConfig(updated);
+                setAiKey("");
+              })
+            }
+          >
+            {ar ? "حفظ الإعدادات" : "Save configuration"}
+          </button>
+        </article>
       )}
     </Desk>
   );

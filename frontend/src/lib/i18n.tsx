@@ -26,6 +26,8 @@ const dict = {
   register: { ar: "إنشاء حساب طالب", en: "Create student account" },
   logout: { ar: "خروج", en: "Sign Out" },
   email: { ar: "البريد الإلكتروني", en: "Email" },
+  username: { ar: "البريد الإلكتروني أو اسم المستخدم", en: "Email or Username" },
+  optional: { ar: "اختياري", en: "optional" },
   password: { ar: "كلمة المرور", en: "Password" },
   fullName: { ar: "الاسم الكامل", en: "Full Name" },
   universityId: { ar: "الرقم الجامعي", en: "University ID" },
