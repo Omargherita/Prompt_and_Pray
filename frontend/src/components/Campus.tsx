@@ -1,36 +1,53 @@
-/** A warm, arch-inspired campus illustration for The Hashemite University. */
 export function Campus() {
   return (
-    <svg viewBox="0 0 700 216" className="campus" aria-hidden="true">
+    <svg aria-hidden="true" viewBox="0 0 760 390" className="campus">
       <defs>
-        <pattern id="arcade" width="56" height="105" patternUnits="userSpaceOnUse">
-          <path fill="#92ded0" d="M0 0H56V105H47V35a19 19 0 0 0-38 0v70H0Z" />
-          <path fill="#3faeae" d="M9 105V35a19 19 0 0 1 28-17Q16 17 16 39v66Z" />
+        <pattern
+          id="arches"
+          width="64"
+          height="150"
+          patternUnits="userSpaceOnUse"
+          y="211"
+        >
+          <rect width="64" height="150" fill="#f8dca8" />
+          <path fill="#b46d53" d="M8 150V49Q8 29 32 16Q56 29 56 49V150" />
+          <path fill="#573850" d="M16 150V52Q16 32 36 21Q56 35 56 50V150" />
+          <path stroke="#ecbb86" strokeWidth="3" d="M0 8H64M0 57H11M54 57H64" />
         </pattern>
-        <g id="cypress">
-          <path fill="#143e56" d="M-2 0v-20h4V0Z" />
-          <path fill="#32ae9e" d="M0-112Q-32-12 0-12Q32-12 0-112" />
-          <path fill="#147873" d="M0-112V-12Q32-12 0-112" />
+        <g id="tree">
+          <path fill="#173d44" d="M0 0Q-42 0 0-180Q42 0 0 0" />
+          <path fill="#276458" d="M0 0Q-42 0 0-180Z" />
         </g>
       </defs>
-      <circle cx="508" cy="98" r="76" fill="#ffd681" />
-      <path fill="#366ac5" d="M0 135 116 81l107 37 92-29 194 42 191-65v150H0Z" />
-      <path fill="#234995" d="m0 109 180 41 133-36 270 39 117-48v111H0Z" />
-      <path fill="#102d56" d="M0 105h700v111H0Z" />
-      <path fill="url(#arcade)" d="M0 105h700v105H0Z" />
-      <path fill="#d0f5ea" d="M0 100h700v6H0Z" />
-      <path fill="#236663" d="M274 56h152l15 14v140H274Z" />
-      <path fill="#d0f5ea" d="M274 56h152v154H274Z" />
-      <path fill="#83cabc" d="M290 210V116q0-31 60-49 60 18 60 49v94Z" />
-      <path fill="#122f57" d="M302 210v-90q0-25 48-41 48 16 48 41v90Z" />
-      <path fill="#3277ba" d="M316 210v-80q0-21 34-33 34 12 34 33v80Z" />
-      <path fill="#86d8cb" d="M316 166h68v44h-68Z" />
-      <path fill="#e6fbf3" d="M263 50h174v8H263Z" />
-      <path stroke="#cdeafa" strokeWidth="3" fill="none" d="M114 42q12 0 17 8 6-11 19-11m30 25q8-2 13 5 4-8 13-8" />
-      {[26, 82, 242, 466, 596, 648].map((x, i) => (
-        <use key={x} href="#cypress" transform={`translate(${x} 215) scale(${[1.42, .88, 1.12, .78, 1.23, 1.65][i]})`} />
+      <circle cx="548" cy="147" r="108" fill="#ffcb72" />
+      <path fill="#d9a08b" d="M0 189 146 126 399 211 621 147 760 115V390H0Z" />
+      <path fill="#ad6061" d="m0 144 229 73 241-41 290 68v146H0Z" />
+      <path fill="#eec190" d="M0 198h760v154H0z" />
+      <path fill="url(#arches)" d="M0 211h760v141H0z" />
+      <path fill="#87454d" d="M264 144h232l27 26v182H264Z" />
+      <path fill="#f8dca8" d="M264 144h232v208H264Z" />
+      <path fill="#d69268" d="M284 352V237q0-42 96-80 96 38 96 80v115" />
+      <path fill="#173044" d="M299 352V240q0-35 81-69 81 34 81 69v112" />
+      <path fill="#ac6260" d="M319 352V251q0-27 61-53 61 26 61 53v101" />
+      <path fill="#ffd691" d="M333 352V259q0-24 47-46 47 22 47 46v93" />
+      <path fill="#bd725a" d="M333 321l46-28 48 17v42h-94Z" />
+      <path stroke="#faf0cc" strokeWidth="10" d="M252 142h256M0 354h760" />
+      <path
+        stroke="#86404a"
+        strokeWidth="3"
+        fill="none"
+        d="M382 137V30M108 68q14-2 23 9 8-13 22-12m17 32q10-3 17 6 5-9 18-9"
+      />
+      <path fill="#881b37" d="M382 32q-42-10-88 12v41q46-21 88-12Z" />
+      {[18, 84, 222, 541, 611, 720].map((x, i) => (
+        <use
+          key={x}
+          href="#tree"
+          transform={`translate(${x} 366) scale(${[1.5, 1, 0.78, 0.7, 1.27, 1.7][i]})`}
+        />
       ))}
-      <path fill="#e6fbf3" d="M0 210h700v6H0Z" />
+      <path fill="#173d44" d="M0 344q128-44 333 13h94q235-52 333-22v55H0Z" />
+      <path fill="#f2bb87" d="M333 357h94l72 33H261Z" />
     </svg>
   );
 }

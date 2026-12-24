@@ -1,18 +1,13 @@
-import React from "react";
-
-/**
- * Isolates LTR tokens (course codes, credit/time ranges, GPAs, filenames)
- * so they never scramble inside Arabic RTL sentences.
- */
+import type { ReactNode } from "react";
 export function Bidi({
   children,
   className = "",
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   className?: string;
 }) {
   return (
-    <bdi dir="ltr" className={`inline-block tabular-nums ${className}`}>
+    <bdi className={className} dir="ltr">
       {children}
     </bdi>
   );

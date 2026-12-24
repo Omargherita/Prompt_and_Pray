@@ -29,7 +29,6 @@ const dict = {
   password: { ar: "كلمة المرور", en: "Password" },
   fullName: { ar: "الاسم الكامل", en: "Full Name" },
   universityId: { ar: "الرقم الجامعي", en: "University ID" },
-  demoAccounts: { ar: "جرّب أحد الحسابات", en: "Try a demo account" },
   roleAdmin: { ar: "مشرف التسجيل", en: "Admin" },
   roleStudent: { ar: "طالب", en: "Student" },
   roleAdvisor: { ar: "مرشد أكاديمي", en: "Advisor" },

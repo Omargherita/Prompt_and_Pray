@@ -18,13 +18,21 @@ const latinFont = Inter({
 export const metadata: Metadata = {
   title: "The Hashemite University | المرشد الذكي للتسجيل في الجامعة الهاشمية",
   description:
-    "Bilingual Arabic/English academic registration advisor for The Hashemite University with deterministic scheduling, local privacy controls, and consent-gated advisor chat.",
+    "Plan your semester, compare sections and consult your academic advisor at The Hashemite University.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <html lang="ar" dir="rtl" className={`${arabicFont.variable} ${latinFont.variable}`}>
-      <body className="min-h-screen antialiased">
+    <html
+      lang="ar"
+      dir="rtl"
+      className={`${arabicFont.variable} ${latinFont.variable}`}
+    >
+      <body className="hu">
         <I18nProvider>{children}</I18nProvider>
       </body>
     </html>
