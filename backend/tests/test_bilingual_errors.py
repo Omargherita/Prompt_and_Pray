@@ -360,7 +360,33 @@ def test_auto_detect_dataset_hu_origin_and_special_statuses(client: TestClient):
         headers=sara,
     )
     assert r_foreign.status_code == 400, r_foreign.text
-    _assert_bilingual(r_foreign.json()["detail"], expected_code="unsupported_university_plan")
+    det_foreign = r_foreign.json()["detail"]
+    _assert_bilingual(det_foreign, expected_code="unsupported_university_plan")
+    assert det_foreign.get("hint_en") and det_foreign.get("hint_ar")
+
+    # 4) Verify parse_study_plan_file is called ONLY ONCE during upload (no double-parsing on dataset auto-detect)
+    if report_pdf.exists():
+        import app.routers.student as student_router
+
+        orig_parse = student_router.parse_study_plan_file
+        call_count = {"n": 0}
+
+        def _counting_parse(*args, **kwargs):
+            call_count["n"] += 1
+            return orig_parse(*args, **kwargs)
+
+        student_router.parse_study_plan_file = _counting_parse
+        try:
+            with report_pdf.open("rb") as f:
+                r_once = client.post(
+                    "/api/student/plans/upload",
+                    files={"file": ("plan-report.pdf", f, "application/pdf")},
+                    headers=sara,
+                )
+            assert r_once.status_code == 200, r_once.text
+            assert call_count["n"] == 1
+        finally:
+            student_router.parse_study_plan_file = orig_parse
 
 
 def test_username_auth_bundled_guide_and_admin_ai_config(client: TestClient):

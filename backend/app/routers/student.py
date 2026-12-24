@@ -57,26 +57,23 @@ def _extract_pdf_raw_text(raw: bytes) -> str:
         return ""
 
 
-def _validate_hu_university_origin(raw: bytes, detected_type: str) -> None:
-    """Reject study plans clearly belonging to other universities with a bilingual AR/EN error."""
-    if detected_type != "pdf":
+def _validate_hu_university_origin(pdf_text: str, detected_type: str) -> None:
+    """Reject study plans clearly belonging to other universities with a detailed bilingual AR/EN error."""
+    if detected_type != "pdf" or not pdf_text.strip():
         return
-    txt = _extract_pdf_raw_text(raw)
-    if not txt.strip():
-        return
-    norm_txt = normalize_arabic(txt)
-    if _HU_ORIGIN_RE.search(txt) or _HU_ORIGIN_RE.search(norm_txt):
+    norm_txt = normalize_arabic(pdf_text)
+    if _HU_ORIGIN_RE.search(pdf_text) or _HU_ORIGIN_RE.search(norm_txt):
         return
     for pat in _OTHER_UNIVERSITY_PATTERNS:
-        if pat.search(txt) or pat.search(norm_txt):
+        if pat.search(pdf_text) or pat.search(norm_txt):
             raise_bilingual_error(
                 400,
-                "This document appears to belong to another university. Only Hashemite University (HU) study plans are accepted.",
-                "يبدو أن هذا الملف يعود لجامعة أخرى. يُسمح فقط برفع الخطط الدراسية الصادرة عن الجامعة الهاشمية.",
+                "This document appears to belong to another university. Only Hashemite University (HU) study plans are accepted. Export your official study plan PDF directly from the HU student portal.",
+                "يبدو أن هذا الملف يعود لجامعة أخرى. يُسمح فقط برفع الخطط الدراسية الصادرة عن الجامعة الهاشمية. قم بتصدير خطتك الدراسية بصيغة PDF مباشرة من بوابة الطالب في الجامعة الهاشمية.",
                 code="unsupported_university_plan",
                 extra={"ok": False, "stage": 2},
             )
-    if not settings.ENABLE_DEMO_ACCOUNTS and (_NORTHFIELD_RE.search(txt) or _NORTHFIELD_RE.search(norm_txt)):
+    if not settings.ENABLE_DEMO_ACCOUNTS and (_NORTHFIELD_RE.search(pdf_text) or _NORTHFIELD_RE.search(norm_txt)):
         raise_bilingual_error(
             400,
             "This document belongs to a non-HU demo template. Only official Hashemite University (HU) study plans are accepted.",
@@ -84,6 +81,25 @@ def _validate_hu_university_origin(raw: bytes, detected_type: str) -> None:
             code="unsupported_university_plan",
             extra={"ok": False, "stage": 2},
         )
+
+
+def _rebind_parsed_courses_to_catalog(
+    courses: list[dict[str, Any]],
+    catalog_rows: list[dict[str, Any]],
+) -> None:
+    """Re-match already-parsed courses against a winning dataset's catalog in memory (avoids re-running OCR/PDF parsing)."""
+    cat_by_code = {str(r["code"]).strip(): r for r in catalog_rows}
+    for c in courses:
+        raw_code = str(c.get("raw_code") or c.get("catalog_code") or "").strip()
+        hit = cat_by_code.get(raw_code)
+        if hit:
+            c["catalog_code"] = hit["code"]
+            if not c.get("name") or c.get("name") == raw_code:
+                c["name"] = hit["name"]
+            if not c.get("credits"):
+                c["credits"] = int(hit["credits"] or 0)
+            if not c.get("bucket"):
+                c["bucket"] = hit.get("category") or ""
 
 
 def _score_codes_against_datasets(conn, candidate_codes: set[str], user: dict[str, Any]) -> tuple[int, int]:
@@ -117,16 +133,15 @@ def _score_codes_against_datasets(conn, candidate_codes: set[str], user: dict[st
 def _auto_detect_dataset_id(
     conn,
     *,
-    raw: bytes,
+    pdf_text: str,
     detected_type: str,
     user: dict[str, Any],
     requested_ds: int | None,
 ) -> tuple[int, int]:
     if requested_ds:
         return _resolve_dataset_id(conn, user, requested_ds), 0
-    if detected_type == "pdf":
-        txt = normalize_digits(_extract_pdf_raw_text(raw))
-        codes = set(re.findall(r"\b\d{6,11}\b", txt))
+    if detected_type == "pdf" and pdf_text:
+        codes = set(re.findall(r"\b\d{6,11}\b", normalize_digits(pdf_text)))
         if codes:
             return _score_codes_against_datasets(conn, codes, user)
     return _resolve_dataset_id(conn, user, None), 0
@@ -304,11 +319,13 @@ async def upload_study_plan(
         raise HTTPException(status_code=400, detail=enrich_validation_error(validation))
 
     sha = safe_sha256(raw)
-    _validate_hu_university_origin(raw, validation["detected_type"])
+    # Extract PDF text at most once for both HU-origin check and dataset auto-detection
+    pdf_text = _extract_pdf_raw_text(raw) if validation["detected_type"] == "pdf" else ""
+    _validate_hu_university_origin(pdf_text, validation["detected_type"])
 
     with db_session() as conn:
         ds_id, matched_codes = _auto_detect_dataset_id(
-            conn, raw=raw, detected_type=validation["detected_type"], user=student, requested_ds=dataset_id
+            conn, pdf_text=pdf_text, detected_type=validation["detected_type"], user=student, requested_ds=dataset_id
         )
         catalog_rows = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ?", (ds_id,)).fetchall()]
 
@@ -321,12 +338,31 @@ async def upload_study_plan(
             extra_payload={"dataset_id": ds_id, "magic_type": validation["detected_type"]},
         )
 
-        parsed = parse_study_plan_file(
-            file_bytes=raw,
-            detected_type=validation["detected_type"],
-            courses_catalog=catalog_rows,
-        )
-        # If no explicit dataset_id was supplied and parsed codes match another active dataset better (e.g. scanned PNG), re-align!
+        try:
+            parsed = parse_study_plan_file(
+                file_bytes=raw,
+                detected_type=validation["detected_type"],
+                courses_catalog=catalog_rows,
+            )
+        except Exception:
+            log_audit(
+                conn,
+                actor_id=student["id"],
+                actor_role="student",
+                action="upload_plan_parse_failed",
+                status="rejected",
+                detail={"filename": filename, "detected_type": validation["detected_type"]},
+            )
+            raise_bilingual_error(
+                400,
+                f"Could not read the uploaded study plan ({validation['detected_type']}). Please upload a clearer PDF or high-resolution image exported from the HU student portal.",
+                f"تعذّرت قراءة ملف الخطة الدراسية ({validation['detected_type']}). يرجى رفع ملف PDF أصلي من بوابة الطالب أو صورة أوضح عالية الدقة.",
+                code="plan_parse_failed",
+                extra={"ok": False, "stage": 2, "detected_type": validation["detected_type"]},
+            )
+
+        # If no explicit dataset_id was supplied and parsed codes match another active dataset better (e.g. scanned PNG),
+        # re-bind courses in memory without re-running expensive OCR/PDF parsing!
         if dataset_id is None and parsed.get("courses"):
             parsed_codes = {
                 str(c.get("raw_code") or c.get("catalog_code") or "").strip()
@@ -338,11 +374,7 @@ async def upload_study_plan(
                 ds_id = better_ds
                 matched_codes = better_hits
                 catalog_rows = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ?", (ds_id,)).fetchall()]
-                parsed = parse_study_plan_file(
-                    file_bytes=raw,
-                    detected_type=validation["detected_type"],
-                    courses_catalog=catalog_rows,
-                )
+                _rebind_parsed_courses_to_catalog(parsed["courses"], catalog_rows)
         ds_meta = conn.execute("SELECT id, slug, label_en, label_ar, term, semester_type FROM datasets WHERE id = ?", (ds_id,)).fetchone()
         standing = compute_academic_standing(parsed["courses"])
 
