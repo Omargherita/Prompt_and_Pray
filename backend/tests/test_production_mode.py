@@ -15,6 +15,7 @@ def test_production_excludes_demo_users_and_rejects_existing_sessions(tmp_path, 
     with TestClient(app) as client:
         with db_session() as conn:
             assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 0
             # Simulate an installation previously running with demo access enabled.
             uid = conn.execute(
                 "INSERT INTO users (email, password_hash, full_name, role, created_at) "

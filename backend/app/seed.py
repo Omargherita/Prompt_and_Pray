@@ -197,34 +197,34 @@ def _seed_jude_plan(conn, student_id: int, dataset_id: int) -> None:
 
 def seed_all() -> None:
     init_db()
+    if not settings.ENABLE_DEMO_ACCOUNTS:
+        return
     data_dir = settings.DATA_DIR
     guide_path = BUNDLED_HU_GUIDE_PATH
     if not guide_path.exists() or not (data_dir / "catalog.csv").exists():
         return
 
     with db_session() as conn:
-        admin_id: int | None = None
-        if settings.ENABLE_DEMO_ACCOUNTS:
-            admin_id = _ensure_user(
-                conn,
-                email="admin@northfield.edu",
-                password="Admin123!",
-                full_name="Registration Admin",
-                university_id="ADM-0001",
-                role="admin",
-                preferred_lang="ar",
-                active_dataset_id=None,
-            )
-            _ensure_user(
-                conn,
-                email="advisor@northfield.edu",
-                password="Advisor123!",
-                full_name="Union Academic Advisor",
-                university_id="ADV-0001",
-                role="advisor",
-                preferred_lang="ar",
-                active_dataset_id=None,
-            )
+        admin_id = _ensure_user(
+            conn,
+            email="admin@northfield.edu",
+            password="Admin123!",
+            full_name="Registration Admin",
+            university_id="ADM-0001",
+            role="admin",
+            preferred_lang="ar",
+            active_dataset_id=None,
+        )
+        _ensure_user(
+            conn,
+            email="advisor@northfield.edu",
+            password="Advisor123!",
+            full_name="Union Academic Advisor",
+            university_id="ADV-0001",
+            role="advisor",
+            preferred_lang="ar",
+            active_dataset_id=None,
+        )
 
         main_ds = _ensure_dataset(
             conn,
@@ -249,29 +249,28 @@ def seed_all() -> None:
             created_by=admin_id,
         )
 
-        if settings.ENABLE_DEMO_ACCOUNTS:
-            sara_id = _ensure_user(
-                conn, email="sara@northfield.edu", password="Student123!",
-                full_name="سارة محمود", university_id="2024-0457",
-                role="student", preferred_lang="ar", active_dataset_id=main_ds,
-            )
-            laith_id = _ensure_user(
-                conn, email="laith@northfield.edu", password="Student123!",
-                full_name="ليث عمران", university_id="2023-0311",
-                role="student", preferred_lang="ar", active_dataset_id=main_ds,
-            )
-            jude_id = _ensure_user(
-                conn, email="jude@northfield.edu", password="Student123!",
-                full_name="جود رامي", university_id="2024-0189",
-                role="student", preferred_lang="ar", active_dataset_id=main_ds,
-            )
-            reem_id = _ensure_user(
-                conn, email="reem@northfield.edu", password="Student123!",
-                full_name="ريم خالد المثال", university_id="8800215",
-                role="student", preferred_lang="ar", active_dataset_id=rs_ds,
-            )
+        sara_id = _ensure_user(
+            conn, email="sara@northfield.edu", password="Student123!",
+            full_name="سارة محمود", university_id="2024-0457",
+            role="student", preferred_lang="ar", active_dataset_id=main_ds,
+        )
+        laith_id = _ensure_user(
+            conn, email="laith@northfield.edu", password="Student123!",
+            full_name="ليث عمران", university_id="2023-0311",
+            role="student", preferred_lang="ar", active_dataset_id=main_ds,
+        )
+        jude_id = _ensure_user(
+            conn, email="jude@northfield.edu", password="Student123!",
+            full_name="جود رامي", university_id="2024-0189",
+            role="student", preferred_lang="ar", active_dataset_id=main_ds,
+        )
+        reem_id = _ensure_user(
+            conn, email="reem@northfield.edu", password="Student123!",
+            full_name="ريم خالد المثال", university_id="8800215",
+            role="student", preferred_lang="ar", active_dataset_id=rs_ds,
+        )
 
-            _seed_student_plan_from_pdf(conn, sara_id, main_ds, data_dir / "plans" / "s1001-plan.pdf")
-            _seed_student_plan_from_pdf(conn, laith_id, main_ds, data_dir / "plans" / "s1002-plan.pdf")
-            _seed_jude_plan(conn, jude_id, main_ds)
-            _seed_student_plan_from_pdf(conn, reem_id, rs_ds, data_dir / "report-sample" / "plan-report.pdf")
+        _seed_student_plan_from_pdf(conn, sara_id, main_ds, data_dir / "plans" / "s1001-plan.pdf")
+        _seed_student_plan_from_pdf(conn, laith_id, main_ds, data_dir / "plans" / "s1002-plan.pdf")
+        _seed_jude_plan(conn, jude_id, main_ds)
+        _seed_student_plan_from_pdf(conn, reem_id, rs_ds, data_dir / "report-sample" / "plan-report.pdf")
