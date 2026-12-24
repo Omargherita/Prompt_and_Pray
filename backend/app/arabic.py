@@ -206,8 +206,14 @@ def normalize_grade(raw: str | None) -> tuple[str, str]:
     if not s:
         return ("", "unknown")
 
-    # Strip trailing footnote markers like *** or $$
+    # Strip trailing footnote markers like *** or $$ and optional repeated-course markers like (معادة)
     s_clean = re.sub(r"[\*\$]+", "", s).strip()
+    s_clean = re.sub(
+        r"\(?\s*(?<![\u0600-\u06FF])(?:معادة|معاده|معاد|repeated)(?![\u0600-\u06FF])\s*\)?",
+        "",
+        s_clean,
+        flags=re.I,
+    ).strip()
     s_clean_no_tatweel = s_clean.replace("\u0640", "")
     # Normalize unicode alif variants
     s_norm = (
@@ -215,16 +221,30 @@ def normalize_grade(raw: str | None) -> tuple[str, str]:
         .replace("إ", "ا")
         .replace("آ", "ا")
     )
+    s_norm_lower = s_norm.lower()
 
-    # Check compound retaking-after-fail status from plan-report.pdf: "تدرس/هـ" or "تدرس/ه"
-    if "تدرس" in s_norm and ("ه" in s_norm or "f" in s_norm.lower()):
+    # Check compound retaking-after-fail status from plan-report.pdf: "تدرس/هـ" or "تدرس/ه" or "هـ/تدرس"
+    if "تدرس" in s_norm and ("ه" in s_norm or "f" in s_norm_lower):
         return ("F", "retaking_failed")
-    if "تدرس" in s_norm or s_norm.lower() in {"ip", "in progress", "in_progress", "registered"}:
+    if "تدرس" in s_norm or "قيد الدراسة" in s_norm or "قيد الدراسه" in s_norm or s_norm_lower in {"ip", "in progress", "in_progress", "registered"}:
         return ("IN_PROGRESS", "in_progress")
-    if "معفى" in s_norm or "معفي" in s_norm or s_norm.lower() in {"exempt", "ex"}:
+    if "معفى" in s_norm or "معفي" in s_norm or "إعفاء" in s_norm or "اعفاء" in s_norm or s_norm_lower in {"exempt", "ex"}:
         return ("EXEMPT", "exempt")
-    if "ناجح" in s_norm or s_norm.upper() in {"P", "PASS", "T", "TR"}:
+    if "منسحب" in s_norm or "انسحاب" in s_norm or s_norm_lower == "withdrawn":
+        return ("W", "withdrawn")
+    if "غير مكتمل" in s_norm or s_norm_lower == "incomplete":
+        return ("I", "incomplete")
+    if (
+        "ناجح" in s_norm
+        or "معادل" in s_norm
+        or "محول" in s_norm
+        or "محوّل" in s_norm
+        or s_norm in {"مك", "م.ك"}
+        or s_norm.upper() in {"P", "PASS", "T", "TR", "TRANSFER"}
+    ):
         return ("P", "passed")
+    if "راسب" in s_norm or "رسوب" in s_norm or s_norm_lower in {"fail", "failed"}:
+        return ("F", "failed")
 
     # Reverse flipped sign from RTL PDF extraction like "+ب" or "-أ"
     if len(s_clean_no_tatweel) == 2 and s_clean_no_tatweel[0] in "+-":

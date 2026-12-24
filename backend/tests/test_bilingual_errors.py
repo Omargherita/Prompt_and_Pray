@@ -298,3 +298,68 @@ def test_plan_upload_and_retrieval_expose_questions_ar_and_warnings_ar(client: T
         assert fetched["questions_ar"] == up_plan["questions_ar"]
         assert fetched["warnings_ar"] == up_plan["warnings_ar"]
 
+
+def test_auto_detect_dataset_hu_origin_and_special_statuses(client: TestClient):
+    from app.arabic import is_remedial_99, normalize_grade
+
+    # 1) All special course statuses normalize cleanly (never dropped or miscounted)
+    assert normalize_grade("معفى") == ("EXEMPT", "exempt")
+    assert normalize_grade("تدرس") == ("IN_PROGRESS", "in_progress")
+    assert normalize_grade("تدرس/هـ") == ("F", "retaking_failed")
+    assert normalize_grade("هـ/تدرس") == ("F", "retaking_failed")
+    assert normalize_grade("ب+ (معادة)") == ("B+", "passed")
+    assert normalize_grade("C+ معادة") == ("C+", "passed")
+    assert normalize_grade("منسحب") == ("W", "withdrawn")
+    assert normalize_grade("W") == ("W", "withdrawn")
+    assert normalize_grade("غير مكتمل") == ("I", "incomplete")
+    assert normalize_grade("I") == ("I", "incomplete")
+    assert normalize_grade("T") == ("P", "passed")
+    assert normalize_grade("TR") == ("P", "passed")
+    assert normalize_grade("مك") == ("P", "passed")
+    assert normalize_grade("معادلة") == ("P", "passed")
+    assert normalize_grade("راسب") == ("F", "failed")
+    assert is_remedial_99("7706061099", "لغة إنجليزية استدراكي") is True
+
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # 2) Server-side dataset auto-detection when uploading ONLY `file` (no dataset_id)
+    report_pdf = REPO_ROOT / "requirements and resources" / "resources" / "report-sample" / "plan-report.pdf"
+    if report_pdf.exists():
+        with report_pdf.open("rb") as f:
+            r_auto = client.post(
+                "/api/student/plans/upload",
+                files={"file": ("plan-report.pdf", f, "application/pdf")},
+                headers=sara,
+            )
+        assert r_auto.status_code == 200, r_auto.text
+        body = r_auto.json()
+        assert "report-sample" in body["auto_detected_dataset"]["slug"]
+        assert body["auto_detected_dataset"]["matched_courses"] >= 10
+        assert body["plan"]["dataset_id"] == body["auto_detected_dataset"]["id"]
+
+    # 3) Foreign university PDF is rejected with clear bilingual AR/EN error
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (50, 72),
+        "University of Jordan - Official Academic Transcript\n"
+        "Student ID: 20240001\n"
+        "Course Code   Course Name   Credits   Grade\n"
+        "1901101       Calculus 1    3         A\n"
+        "1901102       Physics 1     3         B+\n"
+        "GPA: 3.65   Completed Hours: 6",
+    )
+    foreign_bytes = doc.tobytes()
+    doc.close()
+
+    r_foreign = client.post(
+        "/api/student/plans/upload",
+        files={"file": ("uj-plan.pdf", io.BytesIO(foreign_bytes), "application/pdf")},
+        headers=sara,
+    )
+    assert r_foreign.status_code == 400, r_foreign.text
+    _assert_bilingual(r_foreign.json()["detail"], expected_code="unsupported_university_plan")
+
+

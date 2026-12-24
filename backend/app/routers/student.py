@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
+import pymupdf as fitz
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..ai_gateway import build_grounded_explanation, parse_student_request_local, strip_pii_and_log
-from ..arabic import normalize_grade
+from ..arabic import normalize_arabic, normalize_digits, normalize_grade
 from ..config import settings
 from ..db import db_session, log_audit, utc_now
 from ..plan_parser import parse_study_plan_file, save_redacted_preview
@@ -20,6 +22,109 @@ from ..validator import validate_upload
 from .errors import enrich_validation_error, raise_bilingual_error
 
 router = APIRouter(prefix="/api/student", tags=["student"])
+
+
+_OTHER_UNIVERSITY_PATTERNS = [
+    re.compile(r"university\s+of\s+jordan|الجامعة\s+الأردنية|الجامعه\s+الاردنيه", re.I),
+    re.compile(r"yarmouk\s+university|جامعة\s+اليرموك|جامعه\s+اليرموك", re.I),
+    re.compile(r"jordan\s+university\s+of\s+science\s+and\s+technology|جامعة\s+العلوم\s+والتكنولوجيا|جامعه\s+العلوم\s+والتكنولوجيا", re.I),
+    re.compile(r"al-?balqa\s+applied\s+university|جامعة\s+البلقاء|جامعه\s+البلقاء", re.I),
+    re.compile(r"mutah\s+university|جامعة\s+مؤتة|جامعه\s+مؤته", re.I),
+    re.compile(r"princess\s+sumaya|جامعة\s+الأميرة\s+سمية|جامعه\s+الاميره\s+سميه", re.I),
+    re.compile(r"german\s+jordanian\s+university|الجامعة\s+الألمانية\s+الأردنية|الجامعه\s+الالمانيه\s+الاردنيه", re.I),
+    re.compile(r"al\s+al-?bayt\s+university|جامعة\s+آل\s+البيت|جامعه\s+ال\s+البيت", re.I),
+    re.compile(r"philadelphia\s+university|جامعة\s+فيلادلفيا|جامعه\s+فيلادلفيا", re.I),
+    re.compile(r"applied\s+science\s+private\s+university|جامعة\s+العلوم\s+التطبيقية|جامعه\s+العلوم\s+التطبيقيه", re.I),
+    re.compile(r"stanford\s+university|harvard\s+university|massachusetts\s+institute\s+of\s+technology", re.I),
+]
+_HU_ORIGIN_RE = re.compile(r"hashemite\s+university|الجامعة\s+الهاشمية|الجامعه\s+الهاشميه|\bhu\.edu\.jo\b", re.I)
+_NORTHFIELD_RE = re.compile(r"northfield\s+university|جامعة\s+نورثفيلد|جامعه\s+نورثفيلد", re.I)
+
+
+def _extract_pdf_raw_text(raw: bytes) -> str:
+    try:
+        doc = fitz.open(stream=raw, filetype="pdf")
+        try:
+            return "\n".join(page.get_text("text") or "" for page in doc)
+        finally:
+            doc.close()
+    except Exception:
+        return ""
+
+
+def _validate_hu_university_origin(raw: bytes, detected_type: str) -> None:
+    """Reject study plans clearly belonging to other universities with a bilingual AR/EN error."""
+    if detected_type != "pdf":
+        return
+    txt = _extract_pdf_raw_text(raw)
+    if not txt.strip():
+        return
+    norm_txt = normalize_arabic(txt)
+    if _HU_ORIGIN_RE.search(txt) or _HU_ORIGIN_RE.search(norm_txt):
+        return
+    for pat in _OTHER_UNIVERSITY_PATTERNS:
+        if pat.search(txt) or pat.search(norm_txt):
+            raise_bilingual_error(
+                400,
+                "This document appears to belong to another university. Only Hashemite University (HU) study plans are accepted.",
+                "يبدو أن هذا الملف يعود لجامعة أخرى. يُسمح فقط برفع الخطط الدراسية الصادرة عن الجامعة الهاشمية.",
+                code="unsupported_university_plan",
+                extra={"ok": False, "stage": 2},
+            )
+    if not settings.ENABLE_DEMO_ACCOUNTS and (_NORTHFIELD_RE.search(txt) or _NORTHFIELD_RE.search(norm_txt)):
+        raise_bilingual_error(
+            400,
+            "This document belongs to a non-HU demo template. Only official Hashemite University (HU) study plans are accepted.",
+            "هذا الملف يعود لنموذج تجريبي غير تابع للجامعة الهاشمية. يُسمح فقط برفع الخطط الدراسية الرسمية للجامعة الهاشمية.",
+            code="unsupported_university_plan",
+            extra={"ok": False, "stage": 2},
+        )
+
+
+def _score_codes_against_datasets(conn, candidate_codes: set[str], user: dict[str, Any]) -> tuple[int, int]:
+    """Return (best_dataset_id, matched_code_count) across all active datasets."""
+    datasets = conn.execute(
+        "SELECT id, is_default FROM datasets WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+    ).fetchall()
+    if not datasets:
+        return _resolve_dataset_id(conn, user, None), 0
+
+    by_ds: dict[int, set[str]] = {int(d["id"]): set() for d in datasets}
+    for row in conn.execute("SELECT dataset_id, code FROM courses").fetchall():
+        ds_id = int(row["dataset_id"])
+        if ds_id in by_ds:
+            by_ds[ds_id].add(str(row["code"]).strip())
+
+    best_ds = None
+    best_hits = 0
+    for d in datasets:
+        ds_id = int(d["id"])
+        hits = len(candidate_codes & by_ds[ds_id])
+        if hits > best_hits:
+            best_hits = hits
+            best_ds = ds_id
+
+    if best_ds is not None and best_hits > 0:
+        return best_ds, best_hits
+    return _resolve_dataset_id(conn, user, None), 0
+
+
+def _auto_detect_dataset_id(
+    conn,
+    *,
+    raw: bytes,
+    detected_type: str,
+    user: dict[str, Any],
+    requested_ds: int | None,
+) -> tuple[int, int]:
+    if requested_ds:
+        return _resolve_dataset_id(conn, user, requested_ds), 0
+    if detected_type == "pdf":
+        txt = normalize_digits(_extract_pdf_raw_text(raw))
+        codes = set(re.findall(r"\b\d{6,11}\b", txt))
+        if codes:
+            return _score_codes_against_datasets(conn, codes, user)
+    return _resolve_dataset_id(conn, user, None), 0
 
 
 def _resolve_dataset_id(conn, user: dict[str, Any], requested_ds: int | None = None) -> int:
@@ -79,7 +184,7 @@ def _load_plan_full(conn, plan_row: Any) -> dict[str, Any]:
         plan_courses=courses,
         printed_gpa=plan.get("printed_gpa"),
         printed_hours=plan.get("printed_hours"),
-        grading_scale="northfield_4_0",
+        grading_scale="jordan_4_0",
         gpa_tolerance=0.01,
         hours_tolerance=0,
     )
@@ -188,8 +293,12 @@ async def upload_study_plan(
         raise HTTPException(status_code=400, detail=enrich_validation_error(validation))
 
     sha = safe_sha256(raw)
+    _validate_hu_university_origin(raw, validation["detected_type"])
+
     with db_session() as conn:
-        ds_id = _resolve_dataset_id(conn, student, dataset_id)
+        ds_id, matched_codes = _auto_detect_dataset_id(
+            conn, raw=raw, detected_type=validation["detected_type"], user=student, requested_ds=dataset_id
+        )
         catalog_rows = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ?", (ds_id,)).fetchall()]
 
         # Mandatory PII strip audit record (no student name/ID sent to any AI!)
@@ -206,6 +315,24 @@ async def upload_study_plan(
             detected_type=validation["detected_type"],
             courses_catalog=catalog_rows,
         )
+        # If no explicit dataset_id was supplied and parsed codes match another active dataset better (e.g. scanned PNG), re-align!
+        if dataset_id is None and parsed.get("courses"):
+            parsed_codes = {
+                str(c.get("raw_code") or c.get("catalog_code") or "").strip()
+                for c in parsed["courses"]
+                if (c.get("raw_code") or c.get("catalog_code"))
+            }
+            better_ds, better_hits = _score_codes_against_datasets(conn, parsed_codes, student)
+            if better_hits > matched_codes and better_ds != ds_id:
+                ds_id = better_ds
+                matched_codes = better_hits
+                catalog_rows = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ?", (ds_id,)).fetchall()]
+                parsed = parse_study_plan_file(
+                    file_bytes=raw,
+                    detected_type=validation["detected_type"],
+                    courses_catalog=catalog_rows,
+                )
+        ds_meta = conn.execute("SELECT id, slug, label_en, label_ar, term FROM datasets WHERE id = ?", (ds_id,)).fetchone()
         standing = compute_academic_standing(parsed["courses"])
 
         # Anti-tampering GPA verification (OWASP A08:2025) — reject printed value on >0.01 GPA or >=1 hr delta
@@ -213,7 +340,7 @@ async def upload_study_plan(
             plan_courses=parsed["courses"],
             printed_gpa=parsed["printed_gpa"],
             printed_hours=parsed["printed_hours"],
-            grading_scale="northfield_4_0",
+            grading_scale="jordan_4_0",
             gpa_tolerance=0.01,
             hours_tolerance=0,
         )
@@ -287,7 +414,14 @@ async def upload_study_plan(
         )
         log_audit(conn, actor_id=student["id"], actor_role="student", action="upload_plan_pending", resource_type="study_plan", resource_id=str(plan_id))
         plan_row = conn.execute("SELECT * FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
-        return {"plan": _load_plan_full(conn, plan_row), "validation": validation}
+        return {
+            "plan": _load_plan_full(conn, plan_row),
+            "validation": validation,
+            "auto_detected_dataset": {
+                **dict(ds_meta),
+                "matched_courses": matched_codes,
+            } if ds_meta else None,
+        }
 
 
 @router.get("/plans")
@@ -411,8 +545,8 @@ def confirm_study_plan(plan_id: int, body: ConfirmPlanRequest, student: dict = D
 
 
 @router.get("/plans/{plan_id}/verify-gpa")
-def verify_plan_gpa(plan_id: int, scale: str = "northfield_4_0", user: dict = Depends(get_current_user)):
-    """Deterministic Anti-Tampering GPA Verifier with dual scale support (northfield_4_0 | jordan_4_0)."""
+def verify_plan_gpa(plan_id: int, scale: str = "jordan_4_0", user: dict = Depends(get_current_user)):
+    """Deterministic Anti-Tampering GPA Verifier with default HU jordan_4_0 scale (northfield_4_0 optional)."""
     if scale not in {"northfield_4_0", "jordan_4_0"}:
         raise_bilingual_error(
             400,
