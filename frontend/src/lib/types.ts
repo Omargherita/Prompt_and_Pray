@@ -82,7 +82,8 @@ export interface AiConfig {
   model: string;
   base_url: string;
   has_api_key: boolean;
-  detected_cli_binaries: CliBinary[];
+  detected_cli_binaries: Record<CliBinary, boolean>;
+  updated_at: string;
 }
 
 export interface StandingDetail {

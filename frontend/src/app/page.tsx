@@ -35,10 +35,13 @@ export default function HomePage() {
         mode === "login" ? "/api/auth/login" : "/api/auth/register";
       const payload =
         mode === "login"
-          ? { identifier, password }
+          ? {
+              identifier: identifier.trim(),
+              password,
+            }
           : {
-              email: identifier,
-              username: username || undefined,
+              email: identifier.trim(),
+              username: username.trim() || undefined,
               password,
               full_name: fullName,
               university_id: universityId,
@@ -78,7 +81,7 @@ export default function HomePage() {
               {register && (
                 <>
                   <label>
-                    {t("username")} <small>{t("optional")}</small>
+                    {t("username")} ({t("optional")})
                     <input
                       dir="ltr"
                       autoComplete="username"
@@ -107,10 +110,10 @@ export default function HomePage() {
                 </>
               )}
               <label>
-                {register ? t("email") : t("username")}
+                {register ? t("email") : t("identifier")}
                 <input
-                  type="text"
-                  autoComplete="username"
+                  type={register ? "email" : "text"}
+                  autoComplete={register ? "email" : "username"}
                   dir="ltr"
                   required
                   placeholder={register ? "name@hu.edu.jo" : undefined}
@@ -144,7 +147,6 @@ export default function HomePage() {
             >
               {register ? t("login") : t("register")}
             </button>
-            <small>{t("advisoryNotice")}</small>
           </section>
         </div>
       </main>

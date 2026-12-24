@@ -1,4 +1,5 @@
 "use client";
+import { Timestamp } from "@/components/Timestamp";
 
 import React, { useEffect, useState } from "react";
 
@@ -11,22 +12,11 @@ import { apiFetch } from "@/lib/api";
 
 import type { ChatSession } from "@/lib/types";
 
-interface AdvisorReview {
-  id: number;
-  student_alias: string;
-  requested_credits: number;
-  reason: string;
-  status: string;
-  student_gpa: number | null;
-  student_standing: string | null;
-}
-
 export default function AdvisorPage() {
   const { user, ar, t, busy, error, run } = useWorkspace("advisor");
   const [index, select] = useState(0);
   const [active, setActive] = useState<ChatSession | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [reviews, setReviews] = useState<AdvisorReview[]>([]);
   const alias = (value?: string) =>
     ar ? value?.replace(/^Student #/, "طالب رقم ") : value;
   const [offline, setOffline] = useState(false);
@@ -37,19 +27,14 @@ export default function AdvisorPage() {
     let timer: number;
     async function load() {
       try {
-        const [queue, requests] = await Promise.all([
-          apiFetch<{
-            active_session: ChatSession | null;
-            sessions: ChatSession[];
-          }>("/api/advisor/sessions", { signal }),
-          apiFetch<{ reviews: AdvisorReview[] }>("/api/advisor/reviews", {
-            signal,
-          }),
-        ]);
+        const queue = await apiFetch<{
+          active_session: ChatSession | null;
+          sessions: ChatSession[];
+        }>("/api/advisor/sessions", { signal });
         if (!signal.aborted) {
           setActive(queue.active_session);
           setSessions(queue.sessions);
-          setReviews(requests.reviews);
+
           setOffline(false);
         }
       } catch {
@@ -57,7 +42,6 @@ export default function AdvisorPage() {
           setOffline(true);
           setActive(null);
           setSessions([]);
-          setReviews([]);
         }
       } finally {
         if (!signal.aborted) timer = window.setTimeout(load, 4000);
@@ -69,11 +53,10 @@ export default function AdvisorPage() {
       clearTimeout(timer);
     };
   }, [user, busy]);
-  function post(route: string, data?: object) {
+  function post(route: string) {
     run(async () => {
       await apiFetch("/api/advisor/" + route, {
         method: "POST",
-        body: JSON.stringify(data),
       });
     });
   }
@@ -86,8 +69,8 @@ export default function AdvisorPage() {
       {...{ user, busy, error, index, select }}
       items={
         ar
-          ? ["جلسات الإرشاد", "طلبات الساعات الإضافية", "الجلسات المكتملة"]
-          : ["Advising sessions", "Credit overloads", "Completed sessions"]
+          ? ["جلسات الإرشاد", "الجلسات المكتملة"]
+          : ["Advising sessions", "Completed sessions"]
       }
     >
       {offline && (
@@ -171,43 +154,6 @@ export default function AdvisorPage() {
         </>
       )}
       {index === 1 &&
-        (!reviews.length ? (
-          <p>{empty}</p>
-        ) : (
-          reviews.map((r) => (
-            <article key={r.id} className="stack">
-              <h2>
-                <bdi>{alias(r.student_alias)}</bdi> · {r.requested_credits}{" "}
-                {ar ? "ساعة" : "credits"}
-              </h2>
-              <p dir="auto">{r.reason}</p>
-              {r.status === "pending" ? (
-                <div className="actions">
-                  {["approved", "rejected"].map((decision, i) => (
-                    <button
-                      disabled={busy}
-                      key={decision}
-                      onClick={() =>
-                        post("reviews/" + r.id + "/decide", { decision })
-                      }
-                    >
-                      {(ar ? ["موافقة", "رفض"] : ["Approve", "Reject"])[i]}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <strong>
-                  {ar
-                    ? r.status === "approved"
-                      ? "مقبول"
-                      : "مرفوض"
-                    : r.status}
-                </strong>
-              )}
-            </article>
-          ))
-        ))}
-      {index === 2 &&
         (sessions.some((s) => s.status === "completed") ? (
           sessions
             .filter((s) => s.status === "completed")
@@ -215,7 +161,7 @@ export default function AdvisorPage() {
               <article key={s.id}>
                 <bdi>{s.topic}</bdi>
                 <small>
-                  <Bidi>{s.completed_at}</Bidi>
+                  <Timestamp value={s.completed_at} />
                 </small>
               </article>
             ))

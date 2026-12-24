@@ -247,9 +247,10 @@ img {
 .access h2 {
   font-size: 2rem;
 }
-.access small {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
+.review-label {
+  display: block;
+  color: #794000;
+  font-size: 0.85rem;
 }
 .desk {
   display: grid;

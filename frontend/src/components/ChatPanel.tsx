@@ -1,4 +1,5 @@
 "use client";
+import { Timestamp } from "@/components/Timestamp";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch, getWsUrl, errorText } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -113,6 +114,9 @@ export function ChatPanel({
                   : t("roleAdmin")}
             </small>
             <p dir="auto">{m.content}</p>
+            <small>
+              <Timestamp value={m.created_at} />
+            </small>
           </div>
         ))}
       </div>

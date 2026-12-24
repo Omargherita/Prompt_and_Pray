@@ -8,7 +8,7 @@ import { useWorkspace } from "@/lib/workspace";
 import { datasetLabel } from "@/lib/datasetLabel";
 
 import { Bidi } from "@/components/BidiText";
-import { CitationList } from "@/components/CitationBadge";
+
 import { WeeklyTimetable } from "@/components/WeeklyTimetable";
 import { ChatPanel } from "@/components/ChatPanel";
 import { apiFetch, errorText } from "@/lib/api";
@@ -16,14 +16,13 @@ import { apiFetch, errorText } from "@/lib/api";
 import type {
   BuildScheduleResponse,
   ChatSession,
-  Citation,
   Dataset,
   EligibilityCourse,
   PlanCourse,
   StudyPlan,
 } from "@/lib/types";
 
-type Tab = "plan" | "eligible" | "schedule" | "guide" | "whatif" | "advisor";
+type Tab = "plan" | "eligible" | "schedule" | "whatif" | "advisor";
 
 export default function StudentPage() {
   const { user, ar, lang, t, busy, error, run, setError } =
@@ -67,15 +66,6 @@ export default function StudentPage() {
   const [schedRankIdx, setSchedRankIdx] = useState(0);
   const [schedLoading, setSchedLoading] = useState(false);
   const [schedErr, setSchedErr] = useState("");
-
-  const [guideQ, setGuideQ] = useState("");
-  const [guideAns, setGuideAns] = useState<{
-    covered: boolean;
-    answer_ar: string;
-    answer_en: string;
-    results: Citation[];
-    referral_citation?: Citation;
-  } | null>(null);
 
   const [whatIfCodes, setWhatIfCodes] = useState("");
   const [whatIfRes, setWhatIfRes] = useState<
@@ -243,16 +233,6 @@ export default function StudentPage() {
     }
   };
 
-  const askGuide = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!guideQ.trim()) return;
-    const res = await apiFetch<typeof guideAns>("/api/student/ask-guide", {
-      method: "POST",
-      body: JSON.stringify({ question: guideQ }),
-    });
-    setGuideAns(res);
-  };
-
   const runWhatIf = async (e: React.FormEvent) => {
     e.preventDefault();
     const codes = whatIfCodes.split(/[\s,;]+/).filter(Boolean);
@@ -362,19 +342,12 @@ export default function StudentPage() {
       setRatedId(rating.id);
     });
 
-  const tabs: Tab[] = [
-    "plan",
-    "eligible",
-    "schedule",
-    "guide",
-    "whatif",
-    "advisor",
-  ];
+  const tabs: Tab[] = ["plan", "eligible", "schedule", "whatif", "advisor"];
   const labels = [
     t("tabPlan"),
     t("tabEligible"),
     t("tabSchedule"),
-    t("tabGuide"),
+
     t("tabWhatIf"),
     t("tabAdvisor"),
   ];
@@ -529,7 +502,9 @@ export default function StudentPage() {
                 </p>
               ))}
               {(ar
-                ? pendingPlan.questions_ar ?? pendingPlan.questions
+                ? pendingPlan.questions_ar?.length
+                  ? pendingPlan.questions_ar
+                  : pendingPlan.questions
                 : pendingPlan.questions
               ).map((question, i) => (
                 <p className="ocr-question" key={`question-${i}`} dir="auto">
@@ -765,7 +740,6 @@ export default function StudentPage() {
                     </bdi>
                   </small>
                 ))}
-                <CitationList citations={c.citations} />
               </details>
             </article>
           ))}
@@ -814,7 +788,7 @@ export default function StudentPage() {
                 </label>
               </div>
               <label>
-                {t("schedulePlaceholder")}
+                {ar ? "طلب الجدول" : "Schedule request"}
                 <textarea
                   required
                   value={prompt}
@@ -857,12 +831,6 @@ export default function StudentPage() {
                     : schedResult.intent.injection_notice_en}
                 </p>
               )}
-              <p>
-                {(ar ? schedResult.notices_ar : schedResult.notices_en).join(
-                  " ",
-                )}
-              </p>
-              <p>{schedResult.explanations[lang]}</p>
               <div className="actions">
                 {schedResult.schedules.map((s, i) => (
                   <button
@@ -881,7 +849,6 @@ export default function StudentPage() {
                     key={schedResult.id + "-" + schedRankIdx}
                     sections={choice.sections}
                   />
-                  <CitationList citations={choice.citations} />
                 </>
               ) : (
                 <p>
@@ -893,52 +860,6 @@ export default function StudentPage() {
             </article>
           )}
         </>
-      )}
-      {tab === "guide" && (
-        <article className="stack">
-          <div className="actions">
-            {(ar
-              ? [
-                  "ما أحكام الإنذار الأكاديمي؟",
-                  "متى يمكنني إعادة مادة؟",
-                  "وين موقف الباصات؟",
-                ]
-              : [
-                  "When am I on probation?",
-                  "When can I repeat a course?",
-                  "Where is the bus stop?",
-                ]
-            ).map((q) => (
-              <button key={q} onClick={() => setGuideQ(q)}>
-                {q}
-              </button>
-            ))}
-          </div>
-          <form className="stack" onSubmit={(e) => run(() => askGuide(e))}>
-            <textarea
-              aria-label={t("tabGuide")}
-              required
-              dir="auto"
-              value={guideQ}
-              onChange={(e) => setGuideQ(e.target.value)}
-            />
-            <button className="primary" disabled={busy}>
-              {t("tabGuide")}
-            </button>
-          </form>
-          {guideAns && (
-            <>
-              <p>{ar ? guideAns.answer_ar : guideAns.answer_en}</p>
-              <CitationList
-                citations={
-                  guideAns.referral_citation
-                    ? [guideAns.referral_citation]
-                    : guideAns.results
-                }
-              />
-            </>
-          )}
-        </article>
       )}
       {tab === "whatif" && !needsPlan && (
         <article className="stack">
@@ -1077,96 +998,9 @@ export default function StudentPage() {
               )}
             </article>
           )}
-          <Reviews />
         </>
       )}
-      <small>{t("advisoryNotice")}</small>
     </Desk>
-  );
-}
-function Reviews() {
-  const { lang } = useI18n(),
-    ar = lang === "ar";
-  const [rows, setRows] = useState<
-    {
-      id: number;
-      requested_credits: number;
-      status: string;
-      advisor_note: string;
-    }[]
-  >([]);
-  const [error, setError] = useState<unknown>(null),
-    [saving, setSaving] = useState(false);
-  const path = "/api/student/advisor-reviews";
-  async function load() {
-    setRows((await apiFetch<{ reviews: typeof rows }>(path)).reviews);
-  }
-  useEffect(() => {
-    load().catch(setError);
-  }, []);
-  return (
-    <article>
-      <details>
-        <summary>
-          {ar ? "طلب تسجيل أكثر من ١٨ ساعة" : "Request more than 18 credits"}
-        </summary>
-        <form
-          className="stack"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const form = e.currentTarget,
-              fields = new FormData(form);
-            setError(null);
-            setSaving(true);
-            try {
-              await apiFetch(path, {
-                method: "POST",
-                body: JSON.stringify({
-                  reason: fields.get("reason"),
-                  requested_credits: Number(fields.get("hours")),
-                }),
-              });
-              form.reset();
-              await load();
-            } catch (err) {
-              setError(err);
-            } finally {
-              setSaving(false);
-            }
-          }}
-        >
-          <label>
-            {ar ? "الساعات" : "Credits"}
-            <select name="hours">
-              {[19, 20, 21].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {ar ? "سبب الطلب" : "Reason"}
-            <input required name="reason" />
-          </label>
-          <button disabled={saving}>
-            {ar ? "إرسال الطلب" : "Submit request"}
-          </button>
-        </form>
-        {error != null && <p role="alert">{errorText(error, lang)}</p>}
-        {rows.map((r) => (
-          <p key={r.id}>
-            {r.requested_credits} ·{" "}
-            {ar
-              ? r.status === "pending"
-                ? "قيد المراجعة"
-                : r.status === "approved"
-                  ? "مقبول"
-                  : "مرفوض"
-              : r.status}{" "}
-            <bdi>{r.advisor_note}</bdi>
-          </p>
-        ))}
-      </details>
-    </article>
   );
 }
 const grades: Record<string, string> = {
@@ -1255,8 +1089,18 @@ function PlanRows({
             }
             const grade = gradeCode(c);
             return (
-              <tr className={c.needs_confirmation ? "ocr-needs-confirmation" : undefined} key={i}>
+              <tr
+                className={
+                  c.needs_confirmation ? "ocr-needs-confirmation" : undefined
+                }
+                key={i}
+              >
                 <td data-label={headers[0]}>
+                  {!!c.needs_confirmation && (
+                    <strong className="review-label">
+                      {ar ? "راجع البيانات" : "Review"}
+                    </strong>
+                  )}
                   <input
                     aria-label={headers[0]}
                     type="checkbox"
@@ -1338,8 +1182,7 @@ function PlanRows({
 }
 
 function planNotices(plan: StudyPlan, ar: boolean) {
-  if (!ar)
-    return [...plan.warnings, ...plan.injection_flags];
+  if (!ar) return [...plan.warnings, ...plan.injection_flags];
   const notices = [...(plan.warnings_ar ?? [])];
   if (plan.warnings.length > notices.length) {
     const codes = plan.courses
