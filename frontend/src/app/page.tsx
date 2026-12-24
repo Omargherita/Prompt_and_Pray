@@ -12,7 +12,8 @@ export default function HomePage() {
   const { lang, t } = useI18n();
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [universityId, setUniversityId] = useState("");
@@ -34,9 +35,13 @@ export default function HomePage() {
         mode === "login" ? "/api/auth/login" : "/api/auth/register";
       const payload =
         mode === "login"
-          ? { email, password }
+          ? {
+              identifier: identifier.trim(),
+              password,
+            }
           : {
-              email,
+              email: identifier.trim(),
+              username: username.trim() || undefined,
               password,
               full_name: fullName,
               university_id: universityId,
@@ -76,6 +81,15 @@ export default function HomePage() {
               {register && (
                 <>
                   <label>
+                    {t("username")} ({t("optional")})
+                    <input
+                      dir="ltr"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                    />
+                  </label>
+                  <label>
                     {t("fullName")}
                     <input
                       required
@@ -96,15 +110,15 @@ export default function HomePage() {
                 </>
               )}
               <label>
-                {t("email")}
+                {register ? t("email") : t("identifier")}
                 <input
-                  type="email"
-                  autoComplete="username"
+                  type={register ? "email" : "text"}
+                  autoComplete={register ? "email" : "username"}
                   dir="ltr"
                   required
-                  placeholder="name@hu.edu.jo"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={register ? "name@hu.edu.jo" : undefined}
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
                 />
               </label>
               <label>
@@ -133,7 +147,6 @@ export default function HomePage() {
             >
               {register ? t("login") : t("register")}
             </button>
-            <small>{t("advisoryNotice")}</small>
           </section>
         </div>
       </main>

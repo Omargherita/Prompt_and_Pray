@@ -1,4 +1,5 @@
 "use client";
+import { Timestamp } from "@/components/Timestamp";
 
 import React, { useEffect, useState } from "react";
 
@@ -9,6 +10,7 @@ import { datasetLabel } from "@/lib/datasetLabel";
 import { Bidi } from "@/components/BidiText";
 import { apiFetch } from "@/lib/api";
 
+import { AiSettings } from "@/components/AiSettings";
 import type { Dataset } from "@/lib/types";
 
 interface RatingRow {
@@ -45,7 +47,6 @@ export default function AdminPage() {
   const [ratings, setRatings] = useState<RatingRow[]>([]);
   const [ratingAvg, setRatingAvg] = useState<number | null>(null);
   const [aiLogs, setAiLogs] = useState<OutboundAiLog[]>([]);
-
   const loadAll = async () => {
     const [dsRes, rRes, logRes] = await Promise.all([
       apiFetch<{ datasets: Dataset[] }>("/api/admin/datasets"),
@@ -71,42 +72,29 @@ export default function AdminPage() {
     setAiLogs(logRes.logs);
   };
 
-  const [security, setSecurity] = useState<{
-    standard: string;
-    controls: { code: string; name: string; status: string; detail: string }[];
-  } | null>(null);
   useEffect(() => {
-    if (user)
-      run(async () => {
-        await loadAll();
-        setSecurity(await apiFetch("/api/security/owasp-status"));
-      });
+    if (user) run(loadAll);
   }, [user]);
   const ds = datasets.find((d) => d.id === selectedDs);
   const empty = ar ? "لا توجد سجلات بعد" : "No records yet";
-  const controls = [
-    "التحكم في الوصول",
-    "إعدادات الأمان",
-    "سلسلة توريد البرمجيات",
-    "التشفير",
-    "حقن الأوامر",
-    "أمان التصميم",
-    "المصادقة",
-    "سلامة البيانات والبرمجيات",
-    "السجلات والتنبيهات",
-    "معالجة الاستثناءات",
-  ];
   return (
     <Desk
       {...{ user, busy, error, index, select }}
       items={
         ar
-          ? ["مصادر التسجيل", "تقييمات الإرشاد", "سجل الخصوصية", "ضوابط الأمان"]
+          ? [
+              "مصادر التسجيل",
+              "تقييمات الإرشاد",
+              "سجل الخصوصية",
+
+              "إعدادات وكيل الذكاء الاصطناعي وواجهة API",
+            ]
           : [
               "Registration data",
               "Advisor feedback",
               "Privacy log",
-              "Security controls",
+
+              "AI Agent & API Config",
             ]
       }
     >
@@ -278,7 +266,7 @@ export default function AdminPage() {
               </div>
               <p dir="auto">{r.description}</p>
               <small>
-                <bdi>{r.topic}</bdi> · <Bidi>{r.created_at}</Bidi>
+                <bdi>{r.topic}</bdi> · <Timestamp value={r.created_at} />
               </small>
             </article>
           ))}
@@ -304,9 +292,7 @@ export default function AdminPage() {
                       : "Privacy check failed"}
                 </summary>
                 <small>
-                  <Bidi>
-                    {l.created_at} · {l.purpose}
-                  </Bidi>
+                  <Timestamp value={l.created_at} /> · <Bidi>{l.purpose}</Bidi>
                 </small>
                 <p>
                   {ar ? "الحقول المحذوفة" : "Removed fields"}{" "}
@@ -318,28 +304,7 @@ export default function AdminPage() {
           ))}
         </>
       )}
-      {index === 3 && security && (
-        <>
-          <p>
-            <Bidi>{security.standard}</Bidi> ·{" "}
-            {ar
-              ? "قائمة بالضوابط الموثقة وليست فحصًا مباشرًا"
-              : "Documented controls, not a live scan"}
-          </p>
-          {security.controls.map((c) => (
-            <article key={c.code}>
-              <details>
-                <summary>
-                  <Bidi>{c.code}</Bidi>{" "}
-                  {ar ? controls[Number(c.code.slice(1)) - 1] : c.name} ·{" "}
-                  {ar && c.status === "implemented" ? "مطبّق" : c.status}
-                </summary>
-                <p dir="ltr">{c.detail}</p>
-              </details>
-            </article>
-          ))}
-        </>
-      )}
+      {index === 3 && <AiSettings />}
     </Desk>
   );
 }

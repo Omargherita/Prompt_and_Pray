@@ -110,6 +110,14 @@ button svg {
   background: #65112b;
   color: white;
 }
+.ocr-needs-confirmation {
+  background: #fff4d6;
+}
+.ocr-question {
+  border-inline-start: 4px solid #b56d00;
+  background: #fff4d6;
+  padding: 10px 14px;
+}
 .plain {
   background: transparent;
   border-color: transparent;
@@ -239,9 +247,10 @@ img {
 .access h2 {
   font-size: 2rem;
 }
-.access small {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
+.review-label {
+  display: block;
+  color: #794000;
+  font-size: 0.85rem;
 }
 .desk {
   display: grid;
