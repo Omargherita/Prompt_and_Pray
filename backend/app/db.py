@@ -20,6 +20,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     email TEXT UNIQUE NOT NULL,
+    username TEXT DEFAULT '',
     password_hash TEXT NOT NULL,
     full_name TEXT NOT NULL,
     university_id TEXT DEFAULT '',
@@ -27,6 +28,16 @@ CREATE TABLE IF NOT EXISTS users (
     preferred_lang TEXT NOT NULL DEFAULT 'ar',
     active_dataset_id INTEGER,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    mode TEXT NOT NULL DEFAULT 'local_binary',
+    cli_binary TEXT NOT NULL DEFAULT 'codex',
+    model TEXT NOT NULL DEFAULT '',
+    base_url TEXT NOT NULL DEFAULT '',
+    api_key_encrypted TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS datasets (
@@ -272,6 +283,102 @@ def init_db() -> None:
     settings.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with db_session() as conn:
         conn.executescript(SCHEMA_SQL)
+        # Idempotent migration for existing SQLite databases missing users.username
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "username" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN username TEXT DEFAULT ''")
+        conn.execute(
+            """
+            UPDATE users
+            SET username = lower(substr(email, 1, instr(email, '@') - 1))
+            WHERE (username IS NULL OR trim(username) = '') AND instr(email, '@') > 1
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users(lower(username))")
+
+
+ALLOWED_AI_MODES = {"local_binary", "cli_agent", "gemini", "claude", "codex"}
+ALLOWED_CLI_BINARIES = {"codex", "gemini", "claude"}
+
+
+def get_ai_settings(conn: sqlite3.Connection, *, include_secret: bool = False) -> dict[str, Any]:
+    """Read Admin-configured AI provider/CLI agent settings (decrypting key only when requested internally)."""
+    from .security import decrypt_secret
+
+    row = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+    if not row:
+        base = {
+            "mode": settings.AI_MODE if settings.AI_MODE in ALLOWED_AI_MODES else "local_binary",
+            "cli_binary": "codex",
+            "model": settings.GEMINI_MODEL if settings.AI_MODE == "gemini" else settings.OPENAI_COMPAT_MODEL,
+            "base_url": settings.OPENAI_COMPAT_BASE_URL,
+            "has_api_key": bool(settings.GEMINI_API_KEY or settings.OPENAI_COMPAT_API_KEY),
+            "api_key_masked": "",
+            "updated_at": "",
+        }
+        if include_secret:
+            base["api_key"] = settings.GEMINI_API_KEY if base["mode"] == "gemini" else settings.OPENAI_COMPAT_API_KEY
+        return base
+
+    enc = str(row["api_key_encrypted"] or "")
+    plain = decrypt_secret(enc) if enc else ""
+    masked = (f"••••{plain[-4:]}" if len(plain) >= 4 else ("••••" if plain else ""))
+    out: dict[str, Any] = {
+        "mode": row["mode"],
+        "cli_binary": row["cli_binary"],
+        "model": row["model"] or "",
+        "base_url": row["base_url"] or "",
+        "has_api_key": bool(plain),
+        "api_key_masked": masked,
+        "updated_at": row["updated_at"] or "",
+    }
+    if include_secret:
+        out["api_key"] = plain
+    return out
+
+
+def save_ai_settings(
+    conn: sqlite3.Connection,
+    *,
+    mode: str,
+    cli_binary: str = "codex",
+    model: str = "",
+    base_url: str = "",
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+) -> dict[str, Any]:
+    """Persist Admin-configured AI provider/CLI agent settings with Fernet-encrypted API key."""
+    from .security import encrypt_secret
+
+    mode_clean = (mode or "local_binary").strip().lower()
+    if mode_clean not in ALLOWED_AI_MODES:
+        raise ValueError(f"Invalid AI mode '{mode_clean}'. Allowed: {sorted(ALLOWED_AI_MODES)}")
+    cli_clean = (cli_binary or "codex").strip().lower()
+    if cli_clean not in ALLOWED_CLI_BINARIES:
+        raise ValueError(f"Invalid CLI binary '{cli_clean}'. Allowed: {sorted(ALLOWED_CLI_BINARIES)}")
+
+    existing = conn.execute("SELECT api_key_encrypted FROM ai_settings WHERE id = 1").fetchone()
+    enc_key = str(existing["api_key_encrypted"] or "") if existing else ""
+    if clear_api_key:
+        enc_key = ""
+    elif api_key is not None and api_key.strip():
+        enc_key = encrypt_secret(api_key.strip())
+
+    conn.execute(
+        """
+        INSERT INTO ai_settings (id, mode, cli_binary, model, base_url, api_key_encrypted, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            mode = excluded.mode,
+            cli_binary = excluded.cli_binary,
+            model = excluded.model,
+            base_url = excluded.base_url,
+            api_key_encrypted = excluded.api_key_encrypted,
+            updated_at = excluded.updated_at
+        """,
+        (mode_clean, cli_clean, (model or "").strip(), (base_url or "").strip(), enc_key, utc_now()),
+    )
+    return get_ai_settings(conn, include_secret=False)
 
 
 _AUDIT_REDACT_KEYS = {

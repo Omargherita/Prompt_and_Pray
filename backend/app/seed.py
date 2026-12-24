@@ -30,16 +30,18 @@ def _ensure_user(
     role: str,
     preferred_lang: str,
     active_dataset_id: int | None,
+    username: str = "",
 ) -> int:
     row = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
     if row:
         return int(row["id"])
+    uname = (username or (email.split("@", 1)[0] if "@" in email else email)).strip().lower()
     cur = conn.execute(
         """
-        INSERT INTO users (email, password_hash, full_name, university_id, role, preferred_lang, active_dataset_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO users (email, username, password_hash, full_name, university_id, role, preferred_lang, active_dataset_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (email, hash_password(password), full_name, university_id, role, preferred_lang, active_dataset_id, utc_now()),
+        (email, uname, hash_password(password), full_name, university_id, role, preferred_lang, active_dataset_id, utc_now()),
     )
     return int(cur.lastrowid)
 
