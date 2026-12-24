@@ -123,7 +123,7 @@ export default function AdminPage() {
                 : "Manage Global KB uploads (2-stage validation: magic bytes + content classifier), advisor ratings, and PII-stripped outbound AI logs."}
             </p>
           </div>
-          <form onSubmit={createDataset} className="flex items-center gap-2">
+          <form onSubmit={createDataset} className="max-w-full flex flex-wrap items-center gap-2">
             <input
               className="input-field"
               placeholder={lang === "ar" ? "مجموعة بيانات جديدة..." : "New dataset label..."}
@@ -148,7 +148,7 @@ export default function AdminPage() {
             >
               {datasets.map((d) => (
                 <option key={d.id} value={d.id}>
-                  #{d.id} — {lang === "ar" ? d.label_ar : d.label_en} {d.is_default ? "(default)" : ""}
+                  {`\u2066#${d.id}\u2069`} — {lang === "ar" ? d.label_ar : d.label_en} {d.is_default ? "(default)" : ""}
                 </option>
               ))}
             </select>
@@ -162,7 +162,7 @@ export default function AdminPage() {
                   d.id === selectedDs ? "border-[var(--accent)] bg-[var(--accent-soft)]/50" : "border-[var(--border)]"
                 }`}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between">
                   <span className="font-semibold">{lang === "ar" ? d.label_ar : d.label_en}</span>
                   {d.is_default ? (
                     <span className="rounded bg-[var(--ok-soft)] px-2 py-0.5 text-[10px] text-[var(--ok)]">Default</span>
@@ -180,9 +180,9 @@ export default function AdminPage() {
                   )}
                 </div>
                 <div className="text-[var(--ink-muted)] flex flex-wrap gap-3">
-                  <span>Courses: {d.course_count}</span>
-                  <span>Sections: {d.section_count}</span>
-                  <span>Articles: {d.article_count}</span>
+                  <span>Courses: <Bidi>{d.course_count}</Bidi></span>
+                  <span>Sections: <Bidi>{d.section_count}</Bidi></span>
+                  <span>Articles: <Bidi>{d.article_count}</Bidi></span>
                   <span>Seats col: {d.has_seats ? "Yes" : "No"}</span>
                 </div>
               </div>
@@ -234,7 +234,7 @@ export default function AdminPage() {
 
         {/* Advisor Ratings & Student Written Feedback */}
         <section className="card p-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between">
             <h3 className="text-sm font-bold">{lang === "ar" ? "تقييمات جلسات الإرشاد والملاحظات" : "Advisor Ratings & Written Feedback"}</h3>
             {ratingAvg !== null && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--warn-soft)] px-3 py-1 text-xs font-semibold text-[var(--warn)]">
@@ -263,7 +263,7 @@ export default function AdminPage() {
 
         {/* Outbound AI PII-Stripping Audit Log */}
         <section className="card p-5 space-y-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[var(--ok)]" />
             <h3 className="text-sm font-bold">
               {lang === "ar" ? "سجل حجب البيانات الشخصية قبل الذكاء الاصطناعي" : "Outbound AI PII-Stripping Audit Log"}
