@@ -114,12 +114,6 @@ export interface GpaVerification {
     remedial_99_hours: number;
     hours_delta: number | null;
   };
-  dual_scale_comparison: {
-    active_scale: "northfield_4_0" | "jordan_4_0";
-    northfield_4_0: number;
-    jordan_4_0: number;
-    delta_between_scales: number;
-  };
   excluded_breakdown: {
     code: string;
     name: string;

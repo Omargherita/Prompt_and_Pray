@@ -58,9 +58,6 @@ export default function StudentPage() {
     );
   const prompt = customPrompt ?? parts.join(lang === "ar" ? "، " : ", ");
 
-  const [gpaScale, setGpaScale] = useState<"northfield_4_0" | "jordan_4_0">(
-    "northfield_4_0",
-  );
   const [liveVerify, setLiveVerify] = useState<
     StudyPlan["gpa_verification"] | null
   >(null);
@@ -138,17 +135,13 @@ export default function StudentPage() {
   }, [tab, chatBusy, user]);
 
   const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
-  useEffect(() => {
-    setLiveVerify(null);
-    setGpaScale("northfield_4_0");
-  }, [confirmedPlan?.id]);
-
   const refreshAll = async () => {
     const [dsRes, pRes] = await Promise.all([
       apiFetch<{ datasets: Dataset[] }>("/api/student/datasets"),
       apiFetch<{ plans: StudyPlan[] }>("/api/student/plans"),
     ]);
     setDatasets(dsRes.datasets);
+    setLiveVerify(null);
     setPlans(pRes.plans);
     setSchedResult(null);
     setWhatIfRes(null);
@@ -164,10 +157,14 @@ export default function StudentPage() {
 
     const active = pRes.plans.find((p) => p.status === "confirmed");
     if (active) {
-      const eRes = await apiFetch<{ courses: EligibilityCourse[] }>(
-        "/api/student/what-can-i-take",
-      );
-      setEligible(eRes.courses);
+      await Promise.all([
+        apiFetch<NonNullable<StudyPlan["gpa_verification"]>>(
+          `/api/student/plans/${active.id}/verify-gpa?scale=jordan_4_0`,
+        ).then(setLiveVerify),
+        apiFetch<{ courses: EligibilityCourse[] }>(
+          "/api/student/what-can-i-take",
+        ).then(({ courses }) => setEligible(courses)),
+      ]);
     } else {
       setEligible([]);
     }
@@ -385,7 +382,7 @@ export default function StudentPage() {
     t("tabWhatIf"),
     t("tabAdvisor"),
   ];
-  const v = liveVerify ?? confirmedPlan?.gpa_verification,
+  const v = liveVerify,
     cmp = v?.comparison;
   const choice = schedResult?.schedules[schedRankIdx];
   const filtered = eligible.filter(
@@ -452,7 +449,7 @@ export default function StudentPage() {
       {st && (
         <div className="metrics">
           {[
-            st.gpa,
+            cmp?.computed_gpa.toFixed(2) ?? "—",
             st.completed_hours,
             st.in_progress_hours,
             st.max_credits,
@@ -625,35 +622,19 @@ export default function StudentPage() {
               <h2>
                 {ar ? "التحقق من المعدل والساعات" : "Verify GPA and credits"}
               </h2>
-              <div className="actions">
-                {(["northfield_4_0", "jordan_4_0"] as const).map((scale, i) => (
-                  <button
-                    disabled={busy}
-                    aria-pressed={gpaScale === scale}
-                    key={scale}
-                    onClick={() =>
-                      run(async () => {
-                        setLiveVerify(
-                          await apiFetch(
-                            "/api/student/plans/" +
-                              confirmedPlan.id +
-                              "/verify-gpa?scale=" +
-                              scale,
-                          ),
-                        );
-                        setGpaScale(scale);
-                      })
-                    }
-                  >
-                    {
-                      (ar
-                        ? ["سلم الخطة", "السلم الأردني"]
-                        : ["Plan scale", "Jordanian scale"])[i]
-                    }{" "}
-                    <Bidi>{v?.dual_scale_comparison[scale]}</Bidi>
-                  </button>
-                ))}
-              </div>
+              <details>
+                <summary>
+                  {ar
+                    ? "سلم الجامعة الهاشمية من ٤ نقاط بفواصل ربع نقطة"
+                    : "HU grading scale · 4.0 in quarter steps"}
+                </summary>
+                <p>
+                  <Bidi>
+                    A+ 4.00 · A 3.75 · A− 3.50 · B+ 3.25 · B 3.00 · B− 2.75 · C+
+                    2.50 · C 2.25 · C− 2.00 · D+ 1.75 · D 1.50 · F 0.00
+                  </Bidi>
+                </p>
+              </details>
               {v && cmp && (
                 <>
                   <p
@@ -679,7 +660,7 @@ export default function StudentPage() {
                         [
                           t("gpa"),
                           cmp.printed_gpa,
-                          cmp.computed_gpa,
+                          cmp.computed_gpa.toFixed(2),
                           cmp.gpa_delta,
                         ],
                         [
