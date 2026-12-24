@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from ..config import settings
 from ..db import db_session, log_audit, utc_now
 from ..security import (
     check_login_rate_limit,
@@ -46,7 +47,8 @@ def login(body: LoginRequest, request: Request, response: Response):
     check_login_rate_limit(rate_key)
     with db_session() as conn:
         row = conn.execute("SELECT * FROM users WHERE lower(email) = ?", (email,)).fetchone()
-        if not row or not verify_password(body.password, row["password_hash"]):
+        demo_disabled = email in settings.DEMO_ACCOUNT_EMAILS and not settings.ENABLE_DEMO_ACCOUNTS
+        if demo_disabled or not row or not verify_password(body.password, row["password_hash"]):
             record_login_failure(rate_key)
             log_audit(conn, actor_id=None, actor_role="", action="login_failed", status="denied")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
@@ -71,6 +73,8 @@ def login(body: LoginRequest, request: Request, response: Response):
 @router.post("/register", status_code=201)
 def register(body: RegisterRequest, response: Response):
     email = body.email.strip().lower()
+    if email in settings.DEMO_ACCOUNT_EMAILS:
+        raise HTTPException(status_code=409, detail="Email reserved for demo accounts")
     with db_session() as conn:
         exists = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
         if exists:

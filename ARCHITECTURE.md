@@ -4,7 +4,7 @@
 
 ```
 Tier 1: Presentation (Next.js App Router, TypeScript, Tailwind CSS)
-  - Role dashboards: /admin, /student, /advisor (+ / login/demo)
+  - Role dashboards: /admin, /student, /advisor (+ / login; seeded demo access is opt-in)
   - Dynamic RTL/LTR (dir="rtl"|"ltr") via CSS logical properties & <bdi dir="ltr">
   - Central CSS variables in globals.css for effortless future theme restyling
         │  HTTP-only JWT session cookie + WebSocket (/ws/chat/{id})
@@ -68,13 +68,13 @@ settings or certify compliance. Use synthetic records on the trusted demo LAN.
 
 | Risk | Evidence reviewed | Remaining limits |
 |---|---|---|
-| A01 Access control | Role and ownership checks, cross-student and advisor upload 403 tests, chat participant checks | Keep seeded accounts off public deployments. |
+| A01 Access control | Role and ownership checks, cross-student and advisor upload 403 tests, chat participant checks | Seeded accounts are disabled by default; keep them off public deployments. |
 | A02 Configuration | API response header tests and configured CORS origins | FastAPI middleware covers API responses. Review frontend headers separately. Disable reload outside development. |
 | A03 Supply chain | Frontend lockfile, clean npm audit and Python pip check | Python lower bounds permit drift. Compatibility checks do not scan Python advisories. |
 | A04 Cryptography | Salted scrypt and Fernet helper round-trip test | HTTP and WS on the LAN lack transport encryption. Protect SQLite, uploads and local key files. Use TLS, WSS and secure cookies outside the demo. |
 | A05 Injection | Bound SQL values, adversarial prompt tests and deterministic schedule validation | Continue treating all uploaded and chat content as untrusted. |
 | A06 Design | File type and slot checks, local masking, consent tests | Confirm extracted records before use. Restrict access to source files. |
-| A07 Authentication | JWT expiry, HttpOnly SameSite cookies, logout revocation test and login limiter | Limiter state is process-local. Demo passwords are public. |
+| A07 Authentication | JWT expiry, HttpOnly SameSite cookies, logout revocation test and login limiter | Limiter state is process-local. Public demo passwords require explicit opt-in and must remain off public deployments. |
 | A08 Integrity | Upload hashes and independent GPA recomputation, including threshold tests | A mismatch can reflect grading scale or OCR. Hashes alone cannot prove provenance. |
 | A09 Logging | Audit events and filtered AI previews, PII regression checks | Filenames and event metadata can be sensitive. Central alerts and retention controls remain operational work. |
 | A10 Exceptional conditions | Generic HTTP 500 handler, invalid upload tests and local fallbacks | Monitor failed processing and test recovery under load separately. |
@@ -88,3 +88,24 @@ running LAN host. Reinstall dependencies before repeating on another host.
 An offline detect-secrets scan of tracked sources and reachable Git blobs
 found demo credentials, test values, a configuration placeholder and package
 integrity hashes. No live key was identified. Repeat the scan before release.
+
+## 6. Application wiring audit (#38)
+
+| Workflow | Data path and boundaries |
+|---|---|
+| Login, registration, logout | Auth routes use users, scrypt, JWT cookies and revoked token IDs. Language selection also uses browser storage. |
+| Course plan | Upload validation checks content and file slot. Local parsing produces pending rows and a masked preview. Confirmation writes reviewed courses. Deletion changes plan state. |
+| Eligibility and scheduling | The confirmed plan, dataset courses, sections and guide articles feed deterministic rules and schedule search. Generated schedules are recorded in student_schedules. What-if analysis is a read-only simulation. |
+| Guide | Local query expansion and FTS/vector retrieval select guide text. Quotes come from article bodies. A fixed refusal is intentional for unsupported questions. |
+| Advising | Chat sessions and consent are stored in SQLite. REST saves messages before WebSocket broadcast. Polling refreshes status. Ratings and overload decisions are separate writes. |
+| Administration | File ingestion, dataset selection, ratings and redacted log views query FastAPI. The OWASP inventory describes configured controls, not a live compliance test. |
+
+Production startup skips all demo users and plans. The optional Jude image benchmark
+uses a hand-entered fixture in seed.py. This does not exercise OCR. Student uploads
+use the parser. The demo roster uses fixed descriptions and public credentials.
+The UI defaults to hiding it and the backend separately enforces access.
+The course dataset and guide still require local source files. The HU coverage
+limits in backend/tests/HU_AUDIT.md remain relevant. Do not infer production
+approval from test results. Enforce network restrictions at the ingress for both
+HTTP and WebSockets, configure TLS, secure cookies and HSTS, and provision real
+staff before handling student records.

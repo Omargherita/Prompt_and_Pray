@@ -14,7 +14,7 @@ A **3-tier, bilingual Arabic/English (`RTL`/`LTR`)** Smart Registration Advisor 
    ```
 2. **Install frontend dependencies with Node.js 20.9 or later**
    ```bash
-   cd frontend && npm ci
+   npm ci --prefix frontend
    ```
 3. **Configure environment (optional — defaults work out of the box)**
    ```bash
@@ -32,7 +32,17 @@ A **3-tier, bilingual Arabic/English (`RTL`/`LTR`)** Smart Registration Advisor 
 
 ---
 
-## Demo Accounts (Seeded Automatically)
+## Demo Accounts (Explicit Opt-In)
+
+Seeded accounts contain intentionally public demo passwords and are disabled by
+default. On a trusted local/demo host only, set `ENABLE_DEMO_ACCOUNTS=true` in
+the repository root `.env`, and `NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS=true` in
+`frontend/.env.local`, before starting FastAPI and building or starting Next.js.
+Rebuild the frontend after changing its flag. Keep both flags false in production.
+Self-registration creates students only. A trusted operator must provision staff
+separately. Use a separate database for demos. Disabling the flag blocks demo
+logins and subsequent token checks, but leaves existing rows in place and does
+not close existing socket connections. Restart the service when changing mode.
 
 | Role | Email | Password | Profile |
 |---|---|---|---|
