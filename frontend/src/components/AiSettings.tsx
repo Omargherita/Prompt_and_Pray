@@ -251,7 +251,7 @@ export function AiSettings() {
           {ar ? "طريقة التشغيل" : "AI mode"}
           <select
             disabled={saving}
-            value={mode}
+            value={mode || "cli_agent"}
             onChange={(e) => {
               setKey("");
               setConfig({
@@ -262,11 +262,11 @@ export function AiSettings() {
               });
             }}
           >
-            <option value="local_binary">
-              {ar ? "معالجة محلية" : "Local processing"}
-            </option>
             <option value="cli_agent">
               {ar ? "وكيل سطر الأوامر المحلي" : "Local CLI agent"}
+            </option>
+            <option value="local_binary">
+              {ar ? "معالجة محلية" : "Local processing"}
             </option>
             {providers.map((p) => (
               <option key={p} value={p}>
