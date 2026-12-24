@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, Shield, UserCheck } from "lucide-react";
+import { Campus } from "@/components/Campus";
 import { Navbar } from "@/components/Navbar";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -10,12 +10,12 @@ import type { User } from "@/lib/types";
 import { Bidi } from "@/components/BidiText";
 
 const DEMO_USERS = [
-  { labelAr: "مشرف التسجيل (Admin)", labelEn: "Registration Admin", email: "admin@northfield.edu", pw: "Admin123!", note: "Upload KB • Ratings • PII Logs" },
-  { labelAr: "مرشد أكاديمي (Advisor)", labelEn: "Union Advisor", email: "advisor@northfield.edu", pw: "Advisor123!", note: "1-on-1 Chat • No Uploads" },
-  { labelAr: "سارة محمود (s1001)", labelEn: "Sara Mahmoud (s1001)", email: "sara@northfield.edu", pw: "Student123!", note: "GPA 2.87 • 50 hrs" },
-  { labelAr: "ليث عمران (s1002)", labelEn: "Laith Omran (s1002)", email: "laith@northfield.edu", pw: "Student123!", note: "GPA 3.45 • 79 hrs (21 cr eligible)" },
-  { labelAr: "جود رامي (s1003 إنذار)", labelEn: "Jude Rami (s1003 Probation)", email: "jude@northfield.edu", pw: "Student123!", note: "GPA 1.45 • Max 12 hrs" },
-  { labelAr: "ريم خالد (التقرير البديل)", labelEn: "Reem Khaled (report-sample)", email: "reem@northfield.edu", pw: "Student123!", note: "GPA 2.83 • 110 hrs • Seats" },
+  { labelAr: "مشرف التسجيل", labelEn: "Registration Admin", email: "admin@northfield.edu", pw: "Admin123!", noteAr: "إدارة البيانات", note: "Datasets" },
+  { labelAr: "مرشد أكاديمي", labelEn: "Academic advisor", email: "advisor@northfield.edu", pw: "Advisor123!", noteAr: "جلسات الإرشاد", note: "Sessions" },
+  { labelAr: "سارة محمود (s1001)", labelEn: "Sara Mahmoud (s1001)", email: "sara@northfield.edu", pw: "Student123!", noteAr: "معدل 2.87", note: "GPA 2.87" },
+  { labelAr: "ليث عمران (s1002)", labelEn: "Laith Omran (s1002)", email: "laith@northfield.edu", pw: "Student123!", noteAr: "معدل 3.45", note: "GPA 3.45" },
+  { labelAr: "جود رامي (s1003 إنذار)", labelEn: "Jude Rami (s1003 Probation)", email: "jude@northfield.edu", pw: "Student123!", noteAr: "إنذار أكاديمي", note: "Max 12 credits" },
+  { labelAr: "ريم خالد (التقرير البديل)", labelEn: "Reem Khaled (report-sample)", email: "reem@northfield.edu", pw: "Student123!", noteAr: "معدل 2.83", note: "GPA 2.83" },
 ];
 
 export default function HomePage() {
@@ -78,72 +78,21 @@ export default function HomePage() {
       <Navbar user={null} />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
-        <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
-          {/* Left / Start column: Summary + Quick Demo Accounts */}
-          <div className="contents lg:block lg:col-span-7 lg:space-y-6">
-            <div className="term space-y-3">
-              <Bidi className="text-sm font-medium">Northfield University · 2026-2</Bidi>
-              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
-                {t("appName")}
-              </h2>
-              <p className="text-sm sm:text-base text-[var(--ink-secondary)] leading-relaxed max-w-2xl">
-                {t("appTagline")}
-              </p>
+        <div className="entry">
+          <section className="term">
+            <div>
+              <Bidi>Northfield University</Bidi>
+              <h2>{lang === "ar" ? "خطّط لفصلك الدراسي" : "Plan your semester"}</h2>
+              <p>{t("appTagline")}</p>
             </div>
-
-            <div className="order-3 grid gap-4 sm:grid-cols-3">
-              <div className="space-y-1">
-                <Shield className="w-5 h-5 text-[var(--ok)]" />
-                <div className="text-sm font-semibold">{lang === "ar" ? "حجب PII محلياً" : "Local PII Masking"}</div>
-                <p className="text-xs text-[var(--ink-muted)]">
-                  {lang === "ar" ? "طمس ترويسة الخطة محلياً قبل أي معالجة" : "Header masked locally before OCR/AI"}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <Lock className="w-5 h-5 text-[var(--info)]" />
-                <div className="text-sm font-semibold">{lang === "ar" ? "قواعد R1–R9 حتمية" : "Deterministic R1–R9"}</div>
-                <p className="text-xs text-[var(--ink-muted)]">
-                  {lang === "ar" ? "صفر تخمين في الحسابات أو التعارض" : "Zero LLM involved in math or rules"}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <UserCheck className="w-5 h-5 text-[var(--warn)]" />
-                <div className="text-sm font-semibold">{lang === "ar" ? "خصوصية بموافقة" : "Consent by Default"}</div>
-                <p className="text-xs text-[var(--ink-muted)]">
-                  {lang === "ar" ? "الاسم والعلامات مخفية عن المرشد افتراضياً" : "Name & grades hidden from advisor"}
-                </p>
-              </div>
-            </div>
-
-            <div className="order-2 card p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-[var(--ink)]">{t("demoAccounts")}</h3>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {DEMO_USERS.map((u) => (
-                  <button
-                    key={u.email}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => quickLogin(u.email, u.pw)}
-                    className="flex flex-col items-start rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-start transition hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
-                  >
-                    <span className="text-xs font-semibold text-[var(--ink)]">
-                      {lang === "ar" ? u.labelAr : u.labelEn}
-                    </span>
-                    <Bidi className="text-[11px] text-[var(--ink-muted)] mt-0.5">{u.email}</Bidi>
-                    <span className="text-[11px] text-[var(--ok)] mt-1">{u.note}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Right / End column: Login / Register Form */}
-          <div className="order-1 lg:col-span-5">
-            <div className="card p-6 space-y-5">
+            <Campus />
+          </section>
+          <section className="access">
+            <div className="space-y-5">
               <div className="flex rounded-lg bg-[var(--surface-subtle)] p-1 text-xs font-medium">
                 <button
                   type="button"
-                  onClick={() => setMode("login")}
+                  aria-pressed={mode === "login"} onClick={() => setMode("login")}
                   className={`flex-1 rounded-md py-2 ${
                     mode === "login" ? "bg-[var(--surface)] shadow-xs text-[var(--ink)]" : "text-[var(--ink-muted)]"
                   }`}
@@ -152,7 +101,7 @@ export default function HomePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMode("register")}
+                  aria-pressed={mode === "register"} onClick={() => setMode("register")}
                   className={`flex-1 rounded-md py-2 ${
                     mode === "register" ? "bg-[var(--surface)] shadow-xs text-[var(--ink)]" : "text-[var(--ink-muted)]"
                   }`}
@@ -165,20 +114,20 @@ export default function HomePage() {
                 {mode === "register" && (
                   <>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-[var(--ink-secondary)]">{t("fullName")}</label>
+                      <label htmlFor="fullName" className="text-sm font-medium">{t("fullName")}</label>
                       <input
                         className="input-field w-full"
                         required
-                        value={fullName}
+                        id="fullName" value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-[var(--ink-secondary)]">{t("universityId")}</label>
+                      <label htmlFor="universityId" className="text-sm font-medium">{t("universityId")}</label>
                       <input
                         className="input-field w-full"
                         dir="ltr"
-                        value={universityId}
+                        id="universityId" value={universityId}
                         onChange={(e) => setUniversityId(e.target.value)}
                         placeholder="2026-0001"
                       />
@@ -187,25 +136,25 @@ export default function HomePage() {
                 )}
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--ink-secondary)]">{t("email")}</label>
+                  <label htmlFor="email" className="text-sm font-medium">{t("email")}</label>
                   <input
                     className="input-field w-full"
                     type="email"
                     dir="ltr"
                     required
-                    value={email}
+                    id="email" value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@northfield.edu"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--ink-secondary)]">{t("password")}</label>
+                  <label htmlFor="password" className="text-sm font-medium">{t("password")}</label>
                   <input
                     className="input-field w-full"
                     type="password"
                     dir="ltr"
                     required
-                    value={password}
+                    id="password" value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                 </div>
@@ -221,10 +170,24 @@ export default function HomePage() {
                 </button>
               </form>
 
-              <p className="text-[11px] text-center text-[var(--ink-muted)]">{t("advisoryNotice")}</p>
+              <p className="text-xs text-center text-[var(--ink-muted)]">{t("advisoryNotice")}</p>
             </div>
-          </div>
+          </section>
         </div>
+        <section className="roster">
+          <h2>{t("demoAccounts")}</h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-8">
+            {DEMO_USERS.map((u) => (
+              <button key={u.email} disabled={loading} onClick={() => quickLogin(u.email, u.pw)}>
+                <span>
+                  <strong>{lang === "ar" ? u.labelAr : u.labelEn}</strong>
+                  <Bidi>{u.email}</Bidi>
+                </span>
+                <small><bdi>{lang === "ar" ? u.noteAr : u.note}</bdi></small>
+              </button>
+            ))}
+          </div>
+        </section>
       </main>
     </div>
   );

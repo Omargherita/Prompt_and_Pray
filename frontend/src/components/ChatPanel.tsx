@@ -64,7 +64,7 @@ export function ChatPanel({
   }, [sessionId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [messages.length]);
 
   const sendMsg = async (e: React.FormEvent) => {
@@ -106,8 +106,8 @@ export function ChatPanel({
                     : "bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)]"
                 }`}
               >
-                <div className="text-[10px] opacity-75 mb-0.5">{m.sender_role}</div>
-                <p className="whitespace-pre-wrap">{m.content}</p>
+                <div className="text-xs font-semibold mb-0.5">{m.sender_role === "advisor" ? t("roleAdvisor") : m.sender_role === "student" ? t("roleStudent") : t("roleAdmin")}</div>
+                <p dir="auto" className="whitespace-pre-wrap">{m.content}</p>
               </div>
             </div>
           );
@@ -117,6 +117,8 @@ export function ChatPanel({
       <form onSubmit={sendMsg} className="flex items-center gap-2 border-t border-[var(--border)] p-2.5">
         <input
           type="text"
+          dir="auto"
+          aria-label={lang === "ar" ? "رسالتك" : "Your message"}
           className="input-field flex-1"
           disabled={sessionStatus === "completed" || sending}
           value={draft}

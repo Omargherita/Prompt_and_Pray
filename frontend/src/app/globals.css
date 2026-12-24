@@ -104,17 +104,6 @@ main { overflow-wrap: anywhere; }
 table { overflow-wrap: normal; }
 header { border-block-start: 4px solid var(--accent); }
 
-.term {
-  background: var(--ink);
-  color: var(--surface);
-  padding: clamp(1.25rem, 3vw, 2rem);
-  border-radius: var(--radius);
-  border-inline-start: .5rem solid var(--accent);
-}
-.term p { color: var(--border); }
-.term bdi { color: var(--accent-soft); }
-:lang(ar) h2 { letter-spacing: normal; }
-
 .preferences label, .replies button {
   min-height: 2.75rem;
   padding-inline: .875rem;
@@ -138,4 +127,112 @@ header { border-block-start: 4px solid var(--accent); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* Entry and quick access */
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(22rem, 1fr);
+  background: var(--surface);
+  border-radius: 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.term {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--ink);
+  color: white;
+}
+.term > div, .access { padding: clamp(1.5rem, 3vw, 3rem); }
+.term > div { padding-bottom: 0; }
+.term bdi { color: #92ded0; font-weight: 600; }
+.term h2 {
+  margin-block: 1rem .75rem;
+  font-size: clamp(2rem, 3.4vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+:lang(en) .term h2 { letter-spacing: -.045em; }
+.term p { max-width: 46ch; color: var(--accent-soft); line-height: 1.65; }
+.campus { width: 100%; display: block; margin-top: 1rem; }
+.access { align-self: center; min-width: 0; }
+.access :is(button, input) { min-height: 2.8rem; font-size: .9rem; }
+.roster { margin-block-start: 2rem; }
+.roster h2, .card h3 { font-weight: 700; font-size: 1.125rem; line-height: 1.45; }
+.roster h2 { margin-bottom: .5rem; }
+.roster button {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  padding-block: .875rem;
+  font-size: .875rem;
+  border-block-start: 1px solid var(--border-strong);
+}
+.roster button:hover { color: var(--accent); border-color: currentColor; }
+.roster span bdi { display: block; font-size: .8rem; color: var(--ink-muted); }
+.roster small { color: var(--ok); flex-shrink: 0; }
+
+/* Registration desk */
+.workspace-title h2 { font-size: clamp(1.6rem, 3vw, 2.15rem); font-weight: 700; }
+.workspace-title p { font-size: .925rem; color: var(--ink-secondary); max-width: 76ch; }
+.standing {
+  background: var(--ink);
+  color: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.standing .card {
+  padding-inline: clamp(1rem, 3vw, 2.25rem);
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+.standing .card + .card { border-inline-start: 1px solid #45607e; }
+.standing .card > div:not(:nth-child(2)) { color: var(--border); font-size: .825rem; }
+.standing .card:first-child > div:last-child { color: #92ded0; }
+.standing .card:first-child > .probation:last-child { color: #ffd681; }
+.student-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.25rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+.student-tabs button {
+  padding: .75rem .25rem;
+  color: var(--ink-secondary);
+  font-size: .9rem;
+  font-weight: 600;
+  border-bottom: 3px solid transparent;
+}
+.student-tabs button:hover { color: var(--accent); }
+.student-tabs [aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.card .text-xs { font-size: .855rem; line-height: 1.55; }
+.card .btn-primary { min-height: 2.65rem; }
+.card h3 svg { color: var(--accent); }
+.card textarea { font-size: 1rem; line-height: 1.6; }
+label:has(input[type="file"]:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+.queue > div { max-height: 32rem; overflow-y: auto; padding: .25rem; }
+.queue > div > div { border: 0; border-block-start: 1px solid var(--border); border-radius: 0; padding-inline: 0; }
+.empty-session { margin: auto; max-width: 40ch; }
+@media (max-width: 800px) {
+  .entry { grid-template-columns: minmax(0, 1fr); }
+  .campus { max-height: 8rem; }
+  .term { text-align: center; }
+  .term p { margin-inline: auto; }
+  .student-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+  .student-tabs button { font-size: .825rem; text-align: start; }
+  .student-tabs svg { flex-shrink: 0; }
+}
+@media (max-width: 639px) {
+  .standing .card:nth-child(3) { border-inline-start: 0; }
+  .standing .card:nth-child(n+3) { border-block-start: 1px solid #45607e; }
+  .term > div { padding: 1.25rem 1rem 0; }
+  .term h2 { font-size: 1.65rem; margin-block: .5rem; }
+  .term p, .term bdi { font-size: .875rem; }
+  .access { padding: 1.125rem; }
 }

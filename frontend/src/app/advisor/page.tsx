@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Lock, MessageSquare, ShieldBan } from "lucide-react";
+import { CheckCircle2, Lock, MessageSquare } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Bidi } from "@/components/BidiText";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -90,10 +90,9 @@ export default function AdvisorPage() {
       <Navbar user={user} />
 
       <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 space-y-5">
-        {/* Strict No-Upload Policy Banner */}
-        <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs text-[var(--ink-secondary)]">
-          <ShieldBan className="w-4 h-4 text-[var(--danger)] shrink-0" />
-          <span>{t("advisorNoUpload")}</span>
+        <div className="workspace-title">
+          <h2>{lang === "ar" ? "جلسات الإرشاد" : "Advising sessions"}</h2>
+          <p>{t("advisorNoUpload")}</p>
         </div>
 
         {error && (
@@ -104,10 +103,10 @@ export default function AdvisorPage() {
 
         <div className="grid gap-5 lg:grid-cols-12">
           {/* Waiting Queue */}
-          <section className="lg:col-span-4 card p-5 space-y-3">
+          <section className="queue lg:col-span-4 card p-5 space-y-3">
             <h3 className="text-sm font-bold flex items-center gap-2">
               <MessageSquare className="w-4 h-4" />
-              {lang === "ar" ? "قائمة انتظار الطلبة" : "Student Chat Queue"}
+              {lang === "ar" ? "قائمة انتظار الطلبة" : "Student queue"}
             </h3>
             <div className="space-y-2">
               {sessions.length === 0 && (
@@ -121,15 +120,15 @@ export default function AdvisorPage() {
                         ? s.student.full_name
                         : <bdi>{s.student?.anonymous_alias || `Session #${s.id}`}</bdi>}
                     </span>
-                    <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px]">{s.status}</span>
+                    <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px]">{lang === "ar" ? ({ waiting: "بانتظار القبول", active: "نشطة", completed: "منتهية" })[s.status] : s.status}</span>
                   </div>
                   <div className="text-[var(--ink-muted)]">{s.topic || "—"}</div>
                   <div className="flex gap-2 text-[10px]">
                     <span className={s.share_name_consent ? "text-[var(--ok)]" : "text-[var(--ink-muted)]"}>
-                      Name: {s.share_name_consent ? "Shared" : "Hidden"}
+                      {lang === "ar" ? "الاسم" : "Name"} { s.share_name_consent ? (lang === "ar" ? "متاح" : "shared") : (lang === "ar" ? "مخفي" : "hidden") }
                     </span>
                     <span className={s.share_grades_consent ? "text-[var(--ok)]" : "text-[var(--ink-muted)]"}>
-                      Grades: {s.share_grades_consent ? "Shared" : "Hidden"}
+                      {lang === "ar" ? "العلامات" : "Grades"} { s.share_grades_consent ? (lang === "ar" ? "متاح" : "shared") : (lang === "ar" ? "مخفي" : "hidden") }
                     </span>
                   </div>
                   {s.status === "waiting" && (
@@ -150,10 +149,10 @@ export default function AdvisorPage() {
           {/* Active 1-on-1 Session */}
           <section className="lg:col-span-8 card p-5 space-y-4">
             {!active ? (
-              <div className="text-center py-12 text-xs text-[var(--ink-muted)]">
+              <div className="empty-session text-center py-12 text-sm text-[var(--ink-muted)]">
                 {lang === "ar"
-                  ? "لا توجد جلسة نشطة حالياً. يمكنك قبول جلسة واحدة في كل مرة."
-                  : "No active session. You can accept one 1-on-1 student session at a time."}
+                  ? "اقبل طلب طالب من قائمة الانتظار لبدء محادثة خاصة."
+                  : "Accept a student from the queue to start a private conversation."}
               </div>
             ) : (
               <>
@@ -212,7 +211,7 @@ export default function AdvisorPage() {
 
         {/* >18 Credit Overload Review Requests */}
         <section className="card p-5 space-y-3">
-          <h3 className="text-sm font-bold">{lang === "ar" ? "طلبات مراجعة العبء (> 18 ساعة)" : "Union Advisor Review Requests (>18 cr)"}</h3>
+          <h3 className="text-sm font-bold">{lang === "ar" ? "طلبات مراجعة العبء (> 18 ساعة)" : "Credit overload requests"}</h3>
           {reviews.length === 0 ? (
             <p className="text-xs text-[var(--ink-muted)]">{lang === "ar" ? "لا توجد طلبات مراجعة." : "No review requests."}</p>
           ) : (
