@@ -1,0 +1,588 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..ai_gateway import build_grounded_explanation, parse_student_request_local, strip_pii_and_log
+from ..arabic import normalize_grade
+from ..config import settings
+from ..db import db_session, log_audit, utc_now
+from ..plan_parser import parse_study_plan_file, save_redacted_preview
+from ..rag import load_articles_map, retrieve_guide
+from ..rules import compute_academic_standing, evaluate_course_eligibility
+from ..scheduler import generate_schedules
+from ..security import enforce_student_ownership, get_current_user, require_student, safe_sha256
+from ..validator import validate_upload
+
+router = APIRouter(prefix="/api/student", tags=["student"])
+
+
+def _resolve_dataset_id(conn, user: dict[str, Any], requested_ds: int | None = None) -> int:
+    if requested_ds:
+        row = conn.execute("SELECT id FROM datasets WHERE id = ?", (requested_ds,)).fetchone()
+        if row:
+            return int(row["id"])
+    if user.get("active_dataset_id"):
+        row = conn.execute("SELECT id FROM datasets WHERE id = ?", (user["active_dataset_id"],)).fetchone()
+        if row:
+            return int(row["id"])
+    row = conn.execute("SELECT id FROM datasets WHERE is_default = 1 LIMIT 1").fetchone()
+    if not row:
+        row = conn.execute("SELECT id FROM datasets ORDER BY id ASC LIMIT 1").fetchone()
+    if not row:
+        raise HTTPException(status_code=400, detail="No dataset loaded in database.")
+    return int(row["id"])
+
+
+def _load_plan_full(conn, plan_row: Any) -> dict[str, Any]:
+    plan = dict(plan_row)
+    plan["questions"] = json.loads(plan.pop("questions_json") or "[]")
+    plan["warnings"] = json.loads(plan.pop("warnings_json") or "[]")
+    plan["bucket_summary"] = json.loads(plan.pop("bucket_summary_json") or "{}")
+    plan["injection_flags"] = json.loads(plan.pop("injection_flags_json") or "[]")
+    courses = [
+        dict(r)
+        for r in conn.execute("SELECT * FROM plan_courses WHERE plan_id = ? ORDER BY id ASC", (plan["id"],)).fetchall()
+    ]
+    plan["courses"] = courses
+    plan["standing_detail"] = compute_academic_standing(courses)
+    return plan
+
+
+def _get_confirmed_plan(conn, student_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM study_plans WHERE student_id = ? AND status = 'confirmed' ORDER BY confirmed_at DESC, id DESC LIMIT 1",
+        (student_id,),
+    ).fetchone()
+    return _load_plan_full(conn, row) if row else None
+
+
+class ConfirmCourseItem(BaseModel):
+    id: int | None = None
+    raw_code: str = ""
+    catalog_code: str = ""
+    equivalent_code: str = ""
+    name: str = ""
+    credits: int = 0
+    grade: str = ""
+    status: str = "passed"
+    term: str = ""
+    bucket: str = ""
+    include_in_kb: bool = True
+
+
+class ConfirmPlanRequest(BaseModel):
+    courses: list[ConfirmCourseItem]
+
+
+class ScheduleRequest(BaseModel):
+    prompt: str = Field(min_length=1)
+    lang: str = "ar"
+
+
+class WhatIfRequest(BaseModel):
+    postpone_or_fail_codes: list[str]
+
+
+class AskGuideRequest(BaseModel):
+    question: str = Field(min_length=1)
+    dataset_id: int | None = None
+
+
+class SwitchDatasetRequest(BaseModel):
+    dataset_id: int
+
+
+class AdvisorReviewRequest(BaseModel):
+    schedule_id: int | None = None
+    requested_credits: int = 18
+    reason: str = ""
+
+
+class SubmitRatingRequest(BaseModel):
+    session_id: int
+    rating: int = Field(ge=1, le=5)
+    description: str = ""
+
+
+@router.get("/datasets")
+def student_list_datasets(user: dict = Depends(require_student)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT id, slug, label_en, label_ar, term, is_default, has_seats FROM datasets WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+        ).fetchall()
+    return {"datasets": [dict(r) for r in rows], "active_dataset_id": user.get("active_dataset_id")}
+
+
+@router.post("/dataset/select")
+def select_student_dataset(body: SwitchDatasetRequest, user: dict = Depends(require_student)):
+    with db_session() as conn:
+        row = conn.execute("SELECT id FROM datasets WHERE id = ?", (body.dataset_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        conn.execute("UPDATE users SET active_dataset_id = ? WHERE id = ?", (body.dataset_id, user["id"]))
+    return {"ok": True, "active_dataset_id": body.dataset_id}
+
+
+@router.post("/plans/upload")
+async def upload_study_plan(
+    dataset_id: int | None = Form(None),
+    file: UploadFile = File(...),
+    student: dict = Depends(require_student),
+):
+    """Upload PDF/image study plan: magic-bytes -> Stage 2 classifier -> local header PII masking -> parser.
+    Nothing enters the confirmed student KB until the student explicitly confirms!
+    """
+    raw = await file.read()
+    filename = file.filename or "plan.pdf"
+    validation = validate_upload(filename=filename, data=raw, target_slot="study_plan")
+    if not validation["ok"]:
+        with db_session() as conn:
+            log_audit(
+                conn, actor_id=student["id"], actor_role="student",
+                action="upload_plan_rejected", status="rejected",
+                detail={"filename": filename, "validation": validation},
+            )
+        raise HTTPException(status_code=400, detail=validation)
+
+    sha = safe_sha256(raw)
+    with db_session() as conn:
+        ds_id = _resolve_dataset_id(conn, student, dataset_id)
+        catalog_rows = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ?", (ds_id,)).fetchall()]
+
+        # Mandatory PII strip audit record (no student name/ID sent to any AI!)
+        strip_pii_and_log(
+            conn,
+            student=student,
+            purpose="parse_study_plan_header_masked",
+            raw_text=f"Uploaded study plan file '{filename}' ({validation['detected_type']}, {len(raw)} bytes) — top header region masked locally before OCR/parsing.",
+            extra_payload={"dataset_id": ds_id, "magic_type": validation["detected_type"]},
+        )
+
+        parsed = parse_study_plan_file(
+            file_bytes=raw,
+            detected_type=validation["detected_type"],
+            courses_catalog=catalog_rows,
+        )
+        standing = compute_academic_standing(parsed["courses"])
+
+        # Discrepancy check between printed and calculated GPA / hours (edge case #3)
+        questions = list(parsed["questions"])
+        if parsed["printed_gpa"] is not None and abs(float(parsed["printed_gpa"]) - float(standing["gpa"])) > 0.03:
+            questions.append(
+                f"GPA discrepancy: plan prints {parsed['printed_gpa']}, but calculated GPA from parsed rows is {standing['gpa']}. Please review rows before confirming."
+            )
+        if parsed["printed_hours"] is not None and int(parsed["printed_hours"]) != int(standing["completed_hours"]):
+            questions.append(
+                f"Credit-hours discrepancy: plan prints {parsed['printed_hours']} completed hrs, while calculated is {standing['completed_hours']} ({standing['passed_plan_hours']} passed + {standing['exempt_hours']} exempt). Please verify."
+            )
+        all_injections = sorted(set((validation.get("injection_flags") or []) + (parsed.get("injection_flags") or [])))
+        if all_injections:
+            questions.append(
+                f"Security notice: ignored untrusted instruction-like text found inside file: {', '.join(all_injections)}."
+            )
+
+        # Save redacted preview image & isolated raw upload (non-executable .dat)
+        stored_name = f"s{student['id']}_{sha[:12]}.dat"
+        (settings.UPLOAD_DIR / stored_name).write_bytes(raw)
+        masked_name = f"redacted_s{student['id']}_{sha[:12]}.png"
+        save_redacted_preview(parsed["masked_bgr"], settings.UPLOAD_DIR / masked_name)
+
+        cur = conn.execute(
+            """
+            INSERT INTO study_plans (
+                student_id, dataset_id, original_filename, stored_filename, file_mime, file_sha256,
+                status, header_redacted_image, parser_method, printed_gpa, printed_hours, plan_total_hours,
+                computed_gpa, computed_completed_hours, computed_passed_plan_hours, computed_exempt_hours,
+                computed_in_progress_hours, standing, questions_json, warnings_json, bucket_summary_json,
+                injection_flags_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'pending_confirmation', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                student["id"], ds_id, filename, stored_name, file.content_type or "", sha,
+                masked_name, parsed["parser_method"], parsed["printed_gpa"], parsed["printed_hours"], parsed["plan_total_hours"],
+                standing["gpa"], standing["completed_hours"], standing["passed_plan_hours"], standing["exempt_hours"],
+                standing["in_progress_hours"], standing["standing"],
+                json.dumps(questions, ensure_ascii=False),
+                json.dumps(parsed["warnings"], ensure_ascii=False),
+                json.dumps(parsed["bucket_summary"], ensure_ascii=False),
+                json.dumps(all_injections, ensure_ascii=False),
+                utc_now(),
+            ),
+        )
+        plan_id = int(cur.lastrowid)
+        conn.executemany(
+            """
+            INSERT INTO plan_courses (plan_id, raw_code, catalog_code, equivalent_code, name, credits, grade, status, term, bucket, confidence, needs_confirmation, note, include_in_kb)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    plan_id, c["raw_code"], c["catalog_code"], c["equivalent_code"], c["name"],
+                    c["credits"], c["grade"], c["status"], c["term"], c["bucket"],
+                    c["confidence"], 1 if c["needs_confirmation"] else 0, c["note"], 1,
+                )
+                for c in parsed["courses"]
+            ],
+        )
+        log_audit(conn, actor_id=student["id"], actor_role="student", action="upload_plan_pending", resource_type="study_plan", resource_id=str(plan_id))
+        plan_row = conn.execute("SELECT * FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
+        return {"plan": _load_plan_full(conn, plan_row), "validation": validation}
+
+
+@router.get("/plans")
+def list_my_plans(student: dict = Depends(require_student)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM study_plans WHERE student_id = ? AND status != 'deleted' ORDER BY id DESC",
+            (student["id"],),
+        ).fetchall()
+        return {"plans": [_load_plan_full(conn, r) for r in rows]}
+
+
+@router.get("/plans/{plan_id}/redacted-preview")
+def get_redacted_preview(plan_id: int, user: dict = Depends(get_current_user)):
+    """Serve ONLY the header-redacted PNG preview (never raw untrusted upload)."""
+    with db_session() as conn:
+        row = conn.execute("SELECT student_id, header_redacted_image FROM study_plans WHERE id = ? AND status != 'deleted'", (plan_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    enforce_student_ownership(user, int(row["student_id"]), "study_plan_preview", plan_id)
+    fname = row["header_redacted_image"]
+    if not fname:
+        raise HTTPException(status_code=404, detail="No preview available")
+    path = settings.UPLOAD_DIR / fname
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Preview file missing")
+    return FileResponse(path, media_type="image/png")
+
+
+@router.post("/plans/{plan_id}/confirm")
+def confirm_study_plan(plan_id: int, body: ConfirmPlanRequest, student: dict = Depends(require_student)):
+    """Student confirms/edits parsed courses before they enter their Knowledge Base."""
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM study_plans WHERE id = ? AND status != 'deleted'", (plan_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        enforce_student_ownership(student, int(row["student_id"]), "study_plan", plan_id)
+
+        ds_id = int(row["dataset_id"])
+        cat_map = {r["code"]: dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ?", (ds_id,)).fetchall()}
+
+        # Replace plan courses with student-confirmed values
+        conn.execute("DELETE FROM plan_courses WHERE plan_id = ?", (plan_id,))
+        clean_rows: list[dict[str, Any]] = []
+        for item in body.courses:
+            g_code, g_status = normalize_grade(item.grade)
+            if item.status in {"in_progress", "retaking_failed", "exempt", "withdrawn", "incomplete", "passed", "failed"} and not item.grade:
+                g_status = item.status
+            if item.status == "retaking_failed":
+                g_status = "retaking_failed"
+                g_code = "F"
+            code = item.catalog_code.strip() or (item.raw_code.strip() if item.raw_code.strip() in cat_map else "")
+            cr = item.credits or (int(cat_map[code]["credits"]) if code in cat_map else 0)
+            name = item.name or (cat_map[code]["name"] if code in cat_map else item.raw_code)
+            clean_rows.append(
+                {
+                    "raw_code": item.raw_code.strip() or code,
+                    "catalog_code": code,
+                    "equivalent_code": item.equivalent_code.strip(),
+                    "name": name,
+                    "credits": cr,
+                    "grade": g_code,
+                    "status": g_status,
+                    "term": item.term.strip(),
+                    "bucket": item.bucket or (cat_map[code]["category"] if code in cat_map else ""),
+                    "include_in_kb": 1 if item.include_in_kb else 0,
+                }
+            )
+        conn.executemany(
+            """
+            INSERT INTO plan_courses (plan_id, raw_code, catalog_code, equivalent_code, name, credits, grade, status, term, bucket, confidence, needs_confirmation, note, include_in_kb)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, 0, 'Confirmed by student', ?)
+            """,
+            [
+                (plan_id, c["raw_code"], c["catalog_code"], c["equivalent_code"], c["name"], c["credits"], c["grade"], c["status"], c["term"], c["bucket"], c["include_in_kb"])
+                for c in clean_rows
+            ],
+        )
+
+        standing = compute_academic_standing(clean_rows)
+        conn.execute(
+            """
+            UPDATE study_plans
+            SET status = 'confirmed',
+                computed_gpa = ?,
+                computed_completed_hours = ?,
+                computed_passed_plan_hours = ?,
+                computed_exempt_hours = ?,
+                computed_in_progress_hours = ?,
+                standing = ?,
+                confirmed_at = ?
+            WHERE id = ?
+            """,
+            (standing["gpa"], standing["completed_hours"], standing["passed_plan_hours"], standing["exempt_hours"], standing["in_progress_hours"], standing["standing"], utc_now(), plan_id),
+        )
+        # Align student active dataset with confirmed plan's dataset
+        conn.execute("UPDATE users SET active_dataset_id = ? WHERE id = ?", (ds_id, student["id"]))
+        log_audit(conn, actor_id=student["id"], actor_role="student", action="confirm_study_plan", resource_type="study_plan", resource_id=str(plan_id))
+        updated = conn.execute("SELECT * FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
+        return {"plan": _load_plan_full(conn, updated)}
+
+
+@router.delete("/plans/{plan_id}")
+def delete_study_plan(plan_id: int, student: dict = Depends(require_student)):
+    """Article 20: student right to delete their uploaded study plan at any time."""
+    with db_session() as conn:
+        row = conn.execute("SELECT student_id, stored_filename, header_redacted_image FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        enforce_student_ownership(student, int(row["student_id"]), "study_plan", plan_id)
+        conn.execute("UPDATE study_plans SET status = 'deleted' WHERE id = ?", (plan_id,))
+        for col in ("stored_filename", "header_redacted_image"):
+            fn = row[col]
+            if fn and (settings.UPLOAD_DIR / fn).exists():
+                try:
+                    (settings.UPLOAD_DIR / fn).unlink()
+                except OSError:
+                    pass
+        log_audit(conn, actor_id=student["id"], actor_role="student", action="delete_study_plan", resource_type="study_plan", resource_id=str(plan_id))
+    return {"ok": True}
+
+
+# Cross-student 403 ownership check endpoints (explicitly testable via direct ID/URL!)
+@router.get("/records/{target_student_id}")
+def get_student_record_by_id(target_student_id: int, user: dict = Depends(get_current_user)):
+    enforce_student_ownership(user, target_student_id, "student_records", target_student_id)
+    with db_session() as conn:
+        plan = _get_confirmed_plan(conn, target_student_id)
+        schedules = [
+            {
+                **dict(r),
+                "parsed_intent": json.loads(r["parsed_intent_json"]),
+                "schedules": json.loads(r["schedules_json"]),
+                "explanations": json.loads(r["explanations_json"]),
+            }
+            for r in conn.execute("SELECT * FROM student_schedules WHERE student_id = ? ORDER BY id DESC LIMIT 10", (target_student_id,)).fetchall()
+        ]
+    return {"student_id": target_student_id, "confirmed_plan": plan, "schedules": schedules}
+
+
+@router.get("/what-can-i-take")
+def what_can_i_take(dataset_id: int | None = None, student: dict = Depends(require_student)):
+    with db_session() as conn:
+        plan = _get_confirmed_plan(conn, student["id"])
+        if not plan:
+            raise HTTPException(status_code=400, detail="Please upload and confirm a study plan first.")
+        ds_id = _resolve_dataset_id(conn, student, dataset_id or int(plan["dataset_id"]))
+        courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
+        sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
+        articles = load_articles_map(conn, ds_id)
+        eligibility = evaluate_course_eligibility(
+            courses=courses,
+            sections=sections,
+            standing=plan["standing_detail"],
+            articles_by_num=articles,
+            bucket_summary=plan["bucket_summary"],
+        )
+        return {
+            "dataset_id": ds_id,
+            "standing": plan["standing_detail"],
+            "bucket_summary": plan["bucket_summary"],
+            "courses": eligibility,
+        }
+
+
+@router.post("/build-schedule")
+def build_schedule(body: ScheduleRequest, student: dict = Depends(require_student)):
+    """Journey 4: Arabic/English NL prompt -> PII strip -> Intent -> Deterministic R1-R9 Scheduler -> Verbatim citations."""
+    with db_session() as conn:
+        plan = _get_confirmed_plan(conn, student["id"])
+        if not plan:
+            raise HTTPException(status_code=400, detail="Please upload and confirm a study plan first.")
+        ds_id = int(plan["dataset_id"])
+        courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
+        sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
+        articles = load_articles_map(conn, ds_id)
+        standing = plan["standing_detail"]
+
+        # Check whether an advisor actually approved >18 credits for this student
+        approved_overload = conn.execute(
+            "SELECT id FROM advisor_reviews WHERE student_id = ? AND status = 'approved' AND requested_credits > 18 LIMIT 1",
+            (student["id"],),
+        ).fetchone() is not None
+
+        intent = parse_student_request_local(
+            conn=conn,
+            student=student,
+            request_text=body.prompt,
+            catalog_courses=courses,
+            has_approved_overload_review=approved_overload,
+        )
+        eligibility = evaluate_course_eligibility(
+            courses=courses,
+            sections=sections,
+            standing=standing,
+            articles_by_num=articles,
+            bucket_summary=plan["bucket_summary"],
+        )
+        result = generate_schedules(
+            eligibility=eligibility,
+            courses=courses,
+            standing=standing,
+            intent=intent,
+            articles_by_num=articles,
+            max_results=3,
+        )
+        explanations = build_grounded_explanation(
+            lang=body.lang, intent=intent, result=result, standing=standing
+        )
+
+        cur = conn.execute(
+            """
+            INSERT INTO student_schedules (student_id, dataset_id, request_text, parsed_intent_json, schedules_json, explanations_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                student["id"], ds_id, body.prompt,
+                json.dumps(intent, ensure_ascii=False),
+                json.dumps(result["schedules"], ensure_ascii=False),
+                json.dumps(explanations, ensure_ascii=False),
+                utc_now(),
+            ),
+        )
+        sched_record_id = int(cur.lastrowid)
+        log_audit(conn, actor_id=student["id"], actor_role="student", action="build_schedule", resource_type="schedule", resource_id=str(sched_record_id))
+        return {
+            "id": sched_record_id,
+            "intent": intent,
+            "standing": standing,
+            "explanations": explanations,
+            **result,
+        }
+
+
+@router.get("/schedules")
+def list_my_schedules(student: dict = Depends(require_student)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM student_schedules WHERE student_id = ? ORDER BY id DESC LIMIT 15",
+            (student["id"],),
+        ).fetchall()
+    out = []
+    for r in rows:
+        out.append({
+            "id": r["id"],
+            "request_text": r["request_text"],
+            "intent": json.loads(r["parsed_intent_json"]),
+            "schedules": json.loads(r["schedules_json"]),
+            "explanations": json.loads(r["explanations_json"]),
+            "created_at": r["created_at"],
+        })
+    return {"schedules": out}
+
+
+@router.post("/what-if")
+def what_if_analysis(body: WhatIfRequest, student: dict = Depends(require_student)):
+    """Extra journey: deterministic impact of failing/postponing one or more courses."""
+    with db_session() as conn:
+        plan = _get_confirmed_plan(conn, student["id"])
+        if not plan:
+            raise HTTPException(status_code=400, detail="Please upload and confirm a study plan first.")
+        ds_id = int(plan["dataset_id"])
+        courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
+        sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
+        articles = load_articles_map(conn, ds_id)
+
+        baseline = evaluate_course_eligibility(
+            courses=courses, sections=sections, standing=plan["standing_detail"],
+            articles_by_num=articles, bucket_summary=plan["bucket_summary"],
+        )
+        postponed = {c.strip() for c in body.postpone_or_fail_codes if c.strip()}
+        simulated = evaluate_course_eligibility(
+            courses=courses, sections=sections, standing=plan["standing_detail"],
+            articles_by_num=articles, bucket_summary=plan["bucket_summary"],
+            postponed_or_failed_codes=postponed,
+        )
+        base_map = {c["code"]: c for c in baseline}
+        affected = []
+        for s in simulated:
+            b = base_map.get(s["code"])
+            if b and b["status"] != s["status"] and s["code"] not in postponed:
+                affected.append({
+                    "code": s["code"],
+                    "name": s["name"],
+                    "before_status": b["status"],
+                    "after_status": s["status"],
+                    "reasons_en": s["reasons_en"],
+                    "reasons_ar": s["reasons_ar"],
+                })
+        return {"postponed_or_failed": sorted(postponed), "newly_blocked_or_changed": affected}
+
+
+@router.post("/ask-guide")
+def ask_guide(body: AskGuideRequest, student: dict = Depends(require_student)):
+    """RAG Q&A grounded strictly in registration-guide.md with verbatim quotes (refuses off-topic!)."""
+    with db_session() as conn:
+        strip_pii_and_log(conn, student=student, purpose="rag_ask_guide", raw_text=body.question)
+        ds_id = _resolve_dataset_id(conn, student, body.dataset_id)
+        return retrieve_guide(conn, ds_id, body.question)
+
+
+@router.post("/advisor-reviews", status_code=201)
+def request_advisor_review(body: AdvisorReviewRequest, student: dict = Depends(require_student)):
+    """Extra journey: optional Union Advisor review (required only for > 18 credits, Art. 4 & 18)."""
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO advisor_reviews (student_id, schedule_id, requested_credits, reason, status, created_at)
+            VALUES (?, ?, ?, ?, 'pending', ?)
+            """,
+            (student["id"], body.schedule_id, body.requested_credits, body.reason.strip(), utc_now()),
+        )
+        rid = int(cur.lastrowid)
+        log_audit(conn, actor_id=student["id"], actor_role="student", action="request_advisor_review", resource_type="advisor_review", resource_id=str(rid))
+    return {"id": rid, "status": "pending"}
+
+
+@router.get("/advisor-reviews")
+def list_my_reviews(student: dict = Depends(require_student)):
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM advisor_reviews WHERE student_id = ? ORDER BY id DESC",
+            (student["id"],),
+        ).fetchall()
+    return {"reviews": [dict(r) for r in rows]}
+
+
+@router.post("/ratings", status_code=201)
+def submit_session_rating(body: SubmitRatingRequest, student: dict = Depends(require_student)):
+    with db_session() as conn:
+        sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (body.session_id,)).fetchone()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Chat session not found")
+        enforce_student_ownership(student, int(sess["student_id"]), "chat_session", body.session_id)
+        if sess["status"] != "completed":
+            raise HTTPException(status_code=400, detail="You can rate a session only after the advisor marks it Completed.")
+        existing = conn.execute("SELECT id FROM session_ratings WHERE session_id = ?", (body.session_id,)).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE session_ratings SET rating = ?, description = ?, created_at = ? WHERE session_id = ?",
+                (body.rating, body.description.strip(), utc_now(), body.session_id),
+            )
+            rid = int(existing["id"])
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO session_ratings (session_id, student_id, advisor_id, rating, description, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (body.session_id, student["id"], sess["advisor_id"], body.rating, body.description.strip(), utc_now()),
+            )
+            rid = int(cur.lastrowid)
+        log_audit(conn, actor_id=student["id"], actor_role="student", action="submit_rating", resource_type="session_rating", resource_id=str(rid))
+    return {"ok": True, "id": rid}
