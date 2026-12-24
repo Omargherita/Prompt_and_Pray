@@ -19,7 +19,10 @@ const dict = {
   logout: { ar: "خروج", en: "Sign Out" },
   email: { ar: "البريد الإلكتروني", en: "Email" },
   username: { ar: "اسم المستخدم", en: "Username" },
-  identifier: { ar: "البريد الإلكتروني أو اسم المستخدم", en: "Email or Username" },
+  identifier: {
+    ar: "البريد الإلكتروني أو اسم المستخدم أو الرقم الجامعي",
+    en: "Email, Username, or University ID",
+  },
   optional: { ar: "اختياري", en: "optional" },
   password: { ar: "كلمة المرور", en: "Password" },
   fullName: { ar: "الاسم الكامل", en: "Full Name" },

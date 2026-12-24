@@ -12,6 +12,9 @@ export default function HomePage() {
   const { lang, t } = useI18n();
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [registerBy, setRegisterBy] = useState<"university_id" | "email">(
+    "university_id",
+  );
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -40,11 +43,12 @@ export default function HomePage() {
               password,
             }
           : {
-              email: identifier.trim(),
+              ...(registerBy === "email"
+                ? { email: identifier.trim() }
+                : { university_id: universityId.trim() }),
               username: username.trim() || undefined,
               password,
               full_name: fullName,
-              university_id: universityId,
               preferred_lang: lang,
             };
       const res = await apiFetch<{ user: User }>(endpoint, {
@@ -98,15 +102,32 @@ export default function HomePage() {
             <form className="stack" onSubmit={handleSubmit}>
               {register && (
                 <>
-                  <label>
-                    {t("username")} ({t("optional")})
-                    <input
-                      dir="ltr"
-                      autoComplete="username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                    />
-                  </label>
+                  <div
+                    className="segments"
+                    role="group"
+                    aria-label={ar ? "طريقة التسجيل" : "Registration method"}
+                  >
+                    {(["university_id", "email"] as const).map((method) => (
+                      <button
+                        key={method}
+                        type="button"
+                        aria-pressed={registerBy === method}
+                        disabled={loading}
+                        onClick={() => {
+                          setError("");
+                          setRegisterBy(method);
+                        }}
+                      >
+                        {method === "university_id"
+                          ? ar
+                            ? "بالرقم الجامعي"
+                            : "University ID"
+                          : ar
+                            ? "بالبريد الإلكتروني"
+                            : "Email"}
+                      </button>
+                    ))}
+                  </div>
                   <label>
                     {t("fullName")}
                     <input
@@ -118,27 +139,48 @@ export default function HomePage() {
                     />
                   </label>
                   <label>
-                    {t("universityId")}
+                    {t("username")} ({t("optional")})
                     <input
                       dir="ltr"
-                      value={universityId}
-                      onChange={(e) => setUniversityId(e.target.value)}
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
                     />
                   </label>
                 </>
               )}
-              <label>
-                {register ? t("email") : t("identifier")}
-                <input
-                  type={register ? "email" : "text"}
-                  autoComplete={register ? "email" : "username"}
-                  dir="ltr"
-                  required
-                  placeholder={register ? "name@hu.edu.jo" : undefined}
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                />
-              </label>
+              {register && registerBy === "university_id" ? (
+                <label>
+                  {t("universityId")}
+                  <input
+                    dir="ltr"
+                    className="ltr-code"
+                    required
+                    placeholder="20231001"
+                    value={universityId}
+                    onChange={(e) => setUniversityId(e.target.value)}
+                  />
+                </label>
+              ) : (
+                <label>
+                  {register ? t("email") : t("identifier")}
+                  <input
+                    type={register ? "email" : "text"}
+                    autoComplete={register ? "email" : "username"}
+                    dir="ltr"
+                    required
+                    placeholder={
+                      register
+                        ? "name@hu.edu.jo"
+                        : ar
+                          ? "البريد الإلكتروني أو اسم المستخدم أو الرقم الجامعي"
+                          : "Email, Username, or University ID"
+                    }
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                  />
+                </label>
+              )}
               <label>
                 {t("password")}
                 <input
