@@ -354,10 +354,22 @@ def retrieve_guide(
             "query": query,
             "detected_style": style,
             "results": [],
-            "answer_ar": "لا يوجد دليل تسجيل محمّل حالياً.",
-            "answer_en": "No registration guide is currently loaded.",
-            "fallback_ar": "لا يوجد دليل تسجيل محمّل حالياً.",
-            "fallback_en": "No registration guide is currently loaded.",
+            "answer_ar": "لا يوجد دليل تسجيل محمّل حالياً. يرجى التواصل مع مشرف التسجيل لرفع دليل التسجيل.",
+            "answer_en": "No registration guide is currently loaded. Please contact the Registration Admin to upload the registration guide.",
+            "fallback_ar": "لا يوجد دليل تسجيل محمّل حالياً. يرجى التواصل مع مشرف التسجيل لرفع دليل التسجيل.",
+            "fallback_en": "No registration guide is currently loaded. Please contact the Registration Admin to upload the registration guide.",
+        }
+
+    if not (query or "").strip():
+        ref = _build_art19_referral(articles)
+        return {
+            "covered": False,
+            "query": query,
+            "detected_style": style,
+            "results": [],
+            "answer_ar": "يرجى كتابة سؤالك حول تعليمات التسجيل للبحث في الدليل.",
+            "answer_en": "Please enter a question about registration policies to search the guide.",
+            "referral_citation": ref,
         }
 
     expanded_q, specific_tokens, specific_concepts = _expand_query(query)

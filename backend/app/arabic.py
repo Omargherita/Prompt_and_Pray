@@ -282,7 +282,9 @@ def term_code_ocr_fix(raw: str) -> tuple[str, list[str]]:
     if re.search(r"[OoIl]", s):
         candidate = s.replace("O", "0").replace("o", "0").replace("I", "1").replace("l", "1")
         if candidate.isdigit():
-            warnings.append(f"Possible OCR confusion in code '{raw}' → '{candidate}'")
+            warnings.append(
+                f"Possible OCR confusion in code '{raw}' → '{candidate}' / احتمال خطأ قراءة في رمز المادة '{raw}' ← '{candidate}'"
+            )
             return (candidate, warnings)
     return (s, warnings)
 

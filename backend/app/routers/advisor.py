@@ -3,12 +3,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ..db import db_session, log_audit, utc_now
 from ..rules import compute_academic_standing
 from ..security import require_advisor
+from .errors import raise_bilingual_error
+
+_SESSION_STATUS_AR = {
+    "waiting": "بانتظار القبول",
+    "active": "نشطة",
+    "completed": "مكتملة",
+}
 
 router = APIRouter(prefix="/api/advisor", tags=["advisor"])
 
@@ -81,9 +88,11 @@ async def advisor_upload_forbidden(request: Request, advisor: dict = Depends(req
             status="denied",
             detail={"method": request.method, "path": str(request.url.path)},
         )
-    raise HTTPException(
-        status_code=403,
-        detail="Forbidden: Academic Advisors cannot upload files. Contact the Registration Admin to update global files.",
+    raise_bilingual_error(
+        403,
+        "Academic advisors cannot upload files. Please contact the Registration Admin to update university datasets.",
+        "لا يُسمح للمرشد الأكاديمي برفع الملفات. يرجى التواصل مع مشرف التسجيل لتحديث ملفات الجامعة.",
+        code="advisor_upload_forbidden",
     )
 
 
@@ -114,15 +123,28 @@ def accept_session(session_id: int, advisor: dict = Depends(require_advisor)):
             (advisor["id"],),
         ).fetchone()
         if already_active and int(already_active["id"]) != session_id:
-            raise HTTPException(
-                status_code=409,
-                detail=f"You already have an active session (#{already_active['id']}). Complete it before accepting another student.",
+            raise_bilingual_error(
+                409,
+                f"You already have an active advising session (#{already_active['id']}). Please complete it before accepting another student.",
+                f"لديك جلسة إرشاد نشطة حالياً (رقم #{already_active['id']}). يرجى إنهاؤها قبل قبول طالب آخر.",
+                code="advisor_session_busy",
             )
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         if not sess:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise_bilingual_error(
+                404,
+                f"Advising session #{session_id} was not found.",
+                f"جلسة الإرشاد رقم #{session_id} غير موجودة.",
+                code="session_not_found",
+            )
         if sess["status"] != "waiting":
-            raise HTTPException(status_code=400, detail=f"Session is already '{sess['status']}'.")
+            st_ar = _SESSION_STATUS_AR.get(sess["status"], sess["status"])
+            raise_bilingual_error(
+                400,
+                f"Session #{session_id} cannot be accepted because its status is already '{sess['status']}'.",
+                f"لا يمكن قبول الجلسة رقم #{session_id} لأن حالتها الحالية هي «{st_ar}».",
+                code="session_not_waiting",
+            )
         conn.execute(
             "UPDATE chat_sessions SET advisor_id = ?, status = 'active', accepted_at = ? WHERE id = ?",
             (advisor["id"], utc_now(), session_id),
@@ -137,9 +159,26 @@ def complete_session(session_id: int, advisor: dict = Depends(require_advisor)):
     with db_session() as conn:
         sess = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         if not sess:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise_bilingual_error(
+                404,
+                f"Advising session #{session_id} was not found.",
+                f"جلسة الإرشاد رقم #{session_id} غير موجودة.",
+                code="session_not_found",
+            )
         if int(sess["advisor_id"] or -1) != int(advisor["id"]):
-            raise HTTPException(status_code=403, detail="Only the assigned advisor can complete this session.")
+            raise_bilingual_error(
+                403,
+                "Only the advisor assigned to this session can mark it completed.",
+                "يحق للمرشد المسؤول عن هذه الجلسة فقط إنهاؤها.",
+                code="not_assigned_advisor",
+            )
+        if sess["status"] == "completed":
+            raise_bilingual_error(
+                400,
+                f"Session #{session_id} is already marked completed.",
+                f"الجلسة رقم #{session_id} منتهية مسبقاً.",
+                code="session_already_completed",
+            )
         conn.execute(
             "UPDATE chat_sessions SET status = 'completed', completed_at = ? WHERE id = ?",
             (utc_now(), session_id),
@@ -181,11 +220,21 @@ def list_pending_reviews(advisor: dict = Depends(require_advisor)):
 @router.post("/reviews/{review_id}/decide")
 def decide_review(review_id: int, body: ReviewDecisionRequest, advisor: dict = Depends(require_advisor)):
     if body.decision not in {"approved", "rejected"}:
-        raise HTTPException(status_code=400, detail="Decision must be 'approved' or 'rejected'.")
+        raise_bilingual_error(
+            400,
+            "Review decision must be either 'approved' or 'rejected'.",
+            "يجب أن يكون قرار المراجعة إما «موافقة» (approved) أو «رفض» (rejected).",
+            code="invalid_review_decision",
+        )
     with db_session() as conn:
         row = conn.execute("SELECT * FROM advisor_reviews WHERE id = ?", (review_id,)).fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Review request not found")
+            raise_bilingual_error(
+                404,
+                f"Credit overload review request #{review_id} was not found.",
+                f"طلب مراجعة زيادة العبء الدراسي رقم #{review_id} غير موجود.",
+                code="review_not_found",
+            )
         if body.decision == "approved" and int(row["requested_credits"]) > 18:
             plan = conn.execute(
                 "SELECT computed_gpa FROM study_plans WHERE student_id = ? AND status = 'confirmed' ORDER BY id DESC LIMIT 1",
@@ -193,9 +242,11 @@ def decide_review(review_id: int, body: ReviewDecisionRequest, advisor: dict = D
             ).fetchone()
             gpa = float(plan["computed_gpa"]) if plan and plan["computed_gpa"] is not None else 0.0
             if gpa < 3.0 or int(row["requested_credits"]) > 21:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Cannot approve >18 credits unless GPA >= 3.0 and requested credits <= 21 (Article 4).",
+                raise_bilingual_error(
+                    400,
+                    "Cannot approve more than 18 credit hours unless the student's GPA is at least 3.00 and the requested load is 21 credits or less (Article 4).",
+                    "لا يمكن الموافقة على أكثر من 18 ساعة معتمدة إلا إذا كان المعدل التراكمي 3.00 فأعلى وألا يتجاوز العبء 21 ساعة معتمدة (المادة 4).",
+                    code="overload_rule_violation",
                 )
         conn.execute(
             "UPDATE advisor_reviews SET status = ?, advisor_id = ?, advisor_note = ?, decided_at = ? WHERE id = ?",
