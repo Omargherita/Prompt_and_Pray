@@ -173,15 +173,13 @@ export default function StudentPage() {
   useEffect(() => {
     if (user) run(refreshAll);
   }, [user]);
-  const handlePlanUpload = async (file: File | null, dsId?: number) => {
-    if (!file) return;
+  const handlePlanUpload = async (file: File) => {
     setUploadErr("");
     setUploadStatus("");
     setUploading(true);
     try {
       const fd = new FormData();
       fd.append("file", file);
-      if (dsId) fd.append("dataset_id", String(dsId));
       const res = await apiFetch<{ plan: StudyPlan }>(
         "/api/student/plans/upload",
         {
@@ -332,14 +330,12 @@ export default function StudentPage() {
       );
     });
 
-  const [search, setSearch] = useState(""),
-    [ds, setDs] = useState("");
+  const [search, setSearch] = useState("");
   if (!user) return <p role="status">{error || "…"}</p>;
 
   const st = confirmedPlan?.standing_detail;
-  const dataset = datasets.find(
-    (d) => d.id === (confirmedPlan?.dataset_id ?? user.active_dataset_id),
-  );
+  const dataset = datasets.find((d) => d.id === confirmedPlan?.dataset_id);
+  const pendingDataset = datasets.find((d) => d.id === pendingPlan?.dataset_id);
   const activeChat = chatSessions?.find(
     (s) => s.status === "waiting" || s.status === "active",
   );
@@ -488,24 +484,6 @@ export default function StudentPage() {
             <article className="stack">
               <h2>{t("uploadPlan")}</h2>
               <label>
-                {ar ? "البرنامج الدراسي" : "Program"}
-                <select
-                  value={
-                    ds ||
-                    dataset?.id ||
-                    datasets.find((d) => d.is_default)?.id ||
-                    ""
-                  }
-                  onChange={(e) => setDs(e.target.value)}
-                >
-                  {datasets.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {datasetLabel(d, lang)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
                 <Bidi>PDF · PNG · JPG</Bidi>
                 <input
                   type="file"
@@ -513,13 +491,7 @@ export default function StudentPage() {
                   disabled={uploading || busy}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f)
-                      handlePlanUpload(
-                        f,
-                        Number(ds) ||
-                          dataset?.id ||
-                          datasets.find((d) => d.is_default)?.id,
-                      );
+                    if (f) handlePlanUpload(f);
                     e.target.value = "";
                   }}
                 />
@@ -533,6 +505,9 @@ export default function StudentPage() {
               <h2>
                 <bdi>{pendingPlan.original_filename}</bdi>
               </h2>
+              {pendingDataset && (
+                <small>{datasetLabel(pendingDataset, lang)}</small>
+              )}
               {pendingPlan.header_redacted_image && (
                 <details>
                   <summary>
