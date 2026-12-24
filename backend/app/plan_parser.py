@@ -45,14 +45,94 @@ def _get_easyocr_reader():
     return _EASYOCR_READER
 
 
-def _run_tesseract_ocr(crop_bgr: np.ndarray) -> list[tuple[list[list[float]], str, float]] | None:
-    """Offline Tesseract fallback supporting Arabic + English ('ara+eng') when installed."""
+def _run_tesseract_cli_tsv(crop_bgr: np.ndarray, tess_bin: str) -> list[tuple[list[list[float]], str, float]] | None:
+    """Invoke local tesseract CLI directly (works even without pytesseract installed, Windows & Linux safe)."""
+    import os
+    import subprocess
+    import tempfile
+
     try:
-        import shutil
+        lang_proc = subprocess.run(
+            [tess_bin, "--list-langs"],
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        langs = {ln.strip() for ln in (lang_proc.stdout or "").splitlines() if ln.strip() and not ln.lower().startswith("list of")}
+        if "ara" in langs and "eng" in langs:
+            lang_arg = "ara+eng"
+        elif "ara" in langs:
+            lang_arg = "ara"
+        elif "eng" in langs:
+            lang_arg = "eng"
+        else:
+            return None
+
+        ok, buf = cv2.imencode(".png", crop_bgr)
+        if not ok:
+            return None
+
+        tmp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                tmp_path = tf.name
+                tf.write(buf.tobytes())
+            proc = subprocess.run(
+                [tess_bin, tmp_path, "stdout", "-l", lang_arg, "tsv"],
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                return None
+            items: list[tuple[list[list[float]], str, float]] = []
+            lines = proc.stdout.splitlines()
+            for line in lines[1:]:  # skip TSV header
+                cols = line.split("\t")
+                if len(cols) < 12:
+                    continue
+                txt = cols[11].strip()
+                if not txt:
+                    continue
+                try:
+                    conf = max(0.0, float(cols[10]) / 100.0)
+                    x, y, w, h = float(cols[6]), float(cols[7]), float(cols[8]), float(cols[9])
+                except ValueError:
+                    continue
+                bbox = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+                items.append((bbox, txt, conf))
+            return items
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except Exception:
+        return None
+
+
+def _run_tesseract_ocr(crop_bgr: np.ndarray) -> list[tuple[list[list[float]], str, float]] | None:
+    """Offline Tesseract fallback supporting Arabic + English ('ara+eng') via pytesseract or direct CLI."""
+    import shutil
+
+    tess_bin = shutil.which("tesseract")
+    if not tess_bin:
+        return None
+
+    try:
         import pytesseract
 
-        if not shutil.which("tesseract"):
-            return None
         langs = set(pytesseract.get_languages(config="") or [])
         if "ara" in langs and "eng" in langs:
             lang_arg = "ara+eng"
@@ -78,8 +158,10 @@ def _run_tesseract_ocr(crop_bgr: np.ndarray) -> list[tuple[list[list[float]], st
             bbox = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
             items.append((bbox, txt, conf))
         return items
+    except ImportError:
+        return _run_tesseract_cli_tsv(crop_bgr, tess_bin)
     except Exception:
-        return None
+        return _run_tesseract_cli_tsv(crop_bgr, tess_bin)
 
 
 _PDF_PII_LINE_MARKERS = (
@@ -1083,14 +1165,17 @@ def _vision_ai_fallback_on_masked_image(
 
     Security & Privacy invariants:
     - Accepts ONLY the locally header-PII-masked image (student name/ID already destroyed).
-    - Supports Admin-configured local CLI agent (codex/gemini/claude, strict allowlist, shell=False)
+    - Supports Admin-configured local CLI agent (all ALLOWED_CLI_BINARIES, shell=False, UTF-8 safe, Windows safe)
       or Cloud Vision API (gemini / claude / codex). NEVER uses Ollama.
     - When unconfigured/offline, makes ZERO network calls and returns a clear bilingual notice.
     """
     import json
+    import os
     import shutil
     import subprocess
     import tempfile
+
+    from .db import ALLOWED_CLI_BINARIES, detect_installed_cli_binaries
 
     cfg = _load_active_ai_config()
     mode = (cfg.get("mode") or "local_binary").strip().lower()
@@ -1099,10 +1184,13 @@ def _vision_ai_fallback_on_masked_image(
     base_url = str(cfg.get("base_url") or "").strip()
     cli_bin = str(cfg.get("cli_binary") or "codex").strip().lower()
 
+    detected_map = {item["name"]: item for item in detect_installed_cli_binaries()}
+    cli_path = (detected_map.get(cli_bin) or {}).get("path") or shutil.which(cli_bin) or ""
+
     has_gemini = mode == "gemini" and bool(api_key)
     has_claude = mode == "claude" and bool(api_key)
     has_codex_api = mode in {"codex", "openai_compat"} and bool(api_key)
-    has_cli = mode == "cli_agent" and cli_bin in {"codex", "gemini", "claude"} and bool(shutil.which(cli_bin))
+    has_cli = mode == "cli_agent" and cli_bin in ALLOWED_CLI_BINARIES and bool(cli_path)
 
     if not (has_gemini or has_claude or has_codex_api or has_cli):
         return {
@@ -1127,15 +1215,55 @@ def _vision_ai_fallback_on_masked_image(
 
         raw_text = ""
         if has_cli:
-            bin_path = shutil.which(cli_bin)
-            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=True) as tf:
-                tf.write(buf.tobytes())
-                tf.flush()
-                cmd = [bin_path, f"{prompt} Image path: {tf.name}"]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
+            tmp_path = ""
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+                    tmp_path = tf.name
+                    tf.write(buf.tobytes())
+                full_prompt = f"{prompt} Image path: {tmp_path}"
+                use_model = model and model.lower() != "default"
+                if cli_bin == "agy":
+                    cmd = [cli_path, "-p", full_prompt, "--output-format", "text", "--disable-slash-commands"]
+                    if use_model:
+                        cmd.extend(["--model", model])
+                elif cli_bin == "codex":
+                    cmd = [cli_path, "exec", full_prompt]
+                    if use_model:
+                        cmd[2:2] = ["--model", model]
+                elif cli_bin == "claude":
+                    cmd = [cli_path, "-p", full_prompt]
+                    if use_model:
+                        cmd.extend(["--model", model])
+                elif cli_bin == "gemini":
+                    cmd = [cli_path, "-p", full_prompt]
+                    if use_model:
+                        cmd.extend(["-m", model])
+                elif cli_bin == "opencode":
+                    cmd = [cli_path, "run", full_prompt]
+                    if use_model:
+                        cmd[2:2] = ["-m", model]
+                else:
+                    cmd = [cli_path, full_prompt]
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
+                    timeout=60,
+                    shell=False,
+                    check=False,
+                )
                 raw_text = (proc.stdout or "").strip()
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
         elif has_gemini:
-            g_model = model or "gemini-2.0-flash"
+            g_model = model or "gemini-2.5-flash"
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={api_key}"
             payload = {
                 "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}}]}],
@@ -1146,7 +1274,7 @@ def _vision_ai_fallback_on_masked_image(
             parts = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
             raw_text = "".join(p.get("text", "") for p in parts)
         elif has_claude:
-            c_model = model or "claude-sonnet-4-20250514"
+            c_model = model or "claude-sonnet-4-6"
             url = (base_url.rstrip("/") if base_url else "https://api.anthropic.com") + "/v1/messages"
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
             payload = {
@@ -1161,14 +1289,14 @@ def _vision_ai_fallback_on_masked_image(
                     ],
                 }],
             }
-            resp = httpx.post(url, headers=headers, json=payload, timeout=10.0)
+            resp = httpx.post(url, headers=headers, json=payload, timeout=15.0)
             resp.raise_for_status()
             raw_text = "".join(b.get("text", "") for b in resp.json().get("content", []) if b.get("type") == "text")
         elif has_codex_api:
             url = (base_url.rstrip("/") if base_url else "https://api.openai.com/v1") + "/chat/completions"
             headers = {"Authorization": f"Bearer {api_key}"}
             payload = {
-                "model": model or "gpt-4o-mini",
+                "model": model or "gpt-5.3-codex",
                 "temperature": 0.0,
                 "messages": [{
                     "role": "user",
@@ -1230,7 +1358,7 @@ def _extract_image_with_local_ocr(
     *,
     mask_header: bool = True,
     crop_top_ratio: float = 0.165,
-    crop_bottom_ratio: float = 0.68,
+    crop_bottom_ratio: float = 0.98,
 ) -> dict[str, Any]:
     """Local offline OCR pipeline using OpenCV header PII masking + EasyOCR (NO Ollama)."""
     arr = np.frombuffer(img_bytes, np.uint8)
@@ -1429,9 +1557,10 @@ def _extract_image_with_local_ocr(
             }
         )
 
-    # Low-OCR Vision AI fallback hook (header-masked image ONLY; skip on completely blank pages)
+    # Low-OCR Vision AI fallback hook (header-masked image ONLY; skip completely uniform blank pages)
     avg_conf = (sum(c["confidence"] for c in courses) / len(courses)) if courses else 0.0
-    if ocr_items and (len(courses) < 2 or avg_conf < 0.65):
+    is_blank_page = float(np.std(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))) < 3.0 if crop.size else True
+    if not is_blank_page and (len(courses) < 2 or avg_conf < 0.65):
         vis = _vision_ai_fallback_on_masked_image(masked_bgr, catalog_by_code)
         if vis["used"] and len(vis["courses"]) >= len(courses):
             return {
