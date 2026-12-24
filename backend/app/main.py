@@ -37,6 +37,26 @@ app.add_middleware(
 )
 
 
+# Team-only LAN IP allowlist (MOAHSA + IbDX + Omargherita + Abdulmuiz-Hannini)
+ALLOWED_CLIENT_IPS: set[str] = {
+    ip.strip()
+    for ip in os.getenv(
+        "ALLOWED_CLIENT_IPS",
+        "127.0.0.1,::1,testclient,192.168.100.181,192.168.100.178,192.168.100.179,192.168.100.180",
+    ).split(",")
+    if ip.strip()
+}
+
+
+@app.middleware("http")
+async def ip_allowlist_middleware(request: Request, call_next):
+    client_ip = request.client.host if request.client else ""
+    # Allow explicit team IPs only; block any other device on the LAN with 403
+    if ALLOWED_CLIENT_IPS and "*" not in ALLOWED_CLIENT_IPS and client_ip not in ALLOWED_CLIENT_IPS:
+        return JSONResponse(status_code=403, content={"detail": "Forbidden: IP not in team allowlist."})
+    return await call_next(request)
+
+
 # A02:2025 Security Headers Middleware (no server version leak, strict CSP/X-Frame/NoSniff)
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
