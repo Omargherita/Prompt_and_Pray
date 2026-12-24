@@ -82,6 +82,52 @@ def _classify_text_slot(text: str) -> tuple[str, dict[str, Any]]:
     return "unknown", {"reason": "Content does not match catalog, timetable, guide, or study plan structure"}
 
 
+_SLOT_LABELS_AR = {
+    "catalog": "دليل المواد (Catalog CSV)",
+    "timetable": "الجدول الدراسي (Timetable CSV)",
+    "guide": "دليل التسجيل (Registration Guide)",
+    "study_plan": "الخطة الدراسية للطالب",
+    "study_plan_csv": "ملف علامات/خطة بصيغة CSV",
+    "unknown": "نوع ملف غير معروف",
+}
+
+_MAGIC_LABELS_AR = {
+    "executable_pe": "ملف تنفيذي (Windows EXE/DLL)",
+    "executable_elf": "ملف تنفيذي (Linux ELF)",
+    "zip_archive": "ملف مضغوط (ZIP)",
+    "html_or_script": "صفحة ويب أو نص برمجي (HTML/Script)",
+    "binary_unknown": "ملف ثنائي غير مدعوم",
+    "pdf": "ملف PDF",
+    "png": "صورة PNG",
+    "jpeg": "صورة JPEG",
+    "text": "ملف نصي (CSV/Markdown)",
+}
+
+
+def _fail(
+    *,
+    stage: int,
+    detected_type: str,
+    error_en: str,
+    error_ar: str,
+    detected_slot: str | None = None,
+    injection_flags: list[str] | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "ok": False,
+        "stage": stage,
+        "detected_type": detected_type,
+        "error": error_en,
+        "error_en": error_en,
+        "error_ar": error_ar,
+    }
+    if detected_slot is not None:
+        out["detected_slot"] = detected_slot
+    if injection_flags is not None:
+        out["injection_flags"] = injection_flags
+    return out
+
+
 def validate_upload(
     *,
     filename: str,
@@ -93,35 +139,49 @@ def validate_upload(
       Stage 2: local AI content/structure classifier checking slot compatibility
     """
     if not data:
-        return {"ok": False, "stage": 1, "detected_type": "empty", "error": "Uploaded file is empty."}
+        return _fail(
+            stage=1,
+            detected_type="empty",
+            error_en="Uploaded file is empty. Please choose a valid non-empty file.",
+            error_ar="الملف المرفوع فارغ. يُرجى اختيار ملف صالح غير فارغ.",
+        )
     if len(data) > settings.MAX_UPLOAD_BYTES:
         mb = settings.MAX_UPLOAD_BYTES / (1024 * 1024)
-        return {"ok": False, "stage": 1, "detected_type": "too_large", "error": f"File exceeds max allowed size ({mb:.1f} MB)."}
+        return _fail(
+            stage=1,
+            detected_type="too_large",
+            error_en=f"File exceeds max allowed size ({mb:.1f} MB). Please upload a smaller file.",
+            error_ar=f"حجم الملف يتجاوز الحد الأقصى المسموح به ({mb:.1f} ميجابايت). يُرجى رفع ملف أصغر.",
+        )
 
     magic = detect_magic_type(data)
     if magic in {"executable_pe", "executable_elf", "zip_archive", "html_or_script", "binary_unknown"}:
-        return {
-            "ok": False,
-            "stage": 1,
-            "detected_type": magic,
-            "error": f"Security rejection (magic bytes): detected '{magic}', not an allowed document format.",
-        }
+        magic_ar = _MAGIC_LABELS_AR.get(magic, magic)
+        return _fail(
+            stage=1,
+            detected_type=magic,
+            error_en=f"Security rejection (magic bytes): detected '{magic}', not an allowed document format.",
+            error_ar=f"تم رفض الملف لأسباب أمنية (فحص البايتات): تم اكتشاف {magic_ar} وهو غير مسموح به.",
+        )
+
+    slot_ar = _SLOT_LABELS_AR.get(target_slot, target_slot)
+    magic_ar = _MAGIC_LABELS_AR.get(magic, magic)
 
     # Slot-level Stage 1 checks
     if target_slot in {"catalog", "timetable", "guide"} and magic != "text":
-        return {
-            "ok": False,
-            "stage": 1,
-            "detected_type": magic,
-            "error": f"Slot '{target_slot}' requires plain UTF-8 text/CSV/Markdown, but magic bytes indicate '{magic}'.",
-        }
+        return _fail(
+            stage=1,
+            detected_type=magic,
+            error_en=f"Slot '{target_slot}' requires plain UTF-8 text/CSV/Markdown, but magic bytes indicate '{magic}'.",
+            error_ar=f"خانة «{slot_ar}» تتطلب ملفاً نصياً (CSV أو Markdown)، لكن نوع الملف الفعلي هو {magic_ar}.",
+        )
     if target_slot == "study_plan" and magic not in {"pdf", "png", "jpeg"}:
-        return {
-            "ok": False,
-            "stage": 1,
-            "detected_type": magic,
-            "error": f"Study plan upload requires a valid PDF, PNG, or JPEG (verified by magic bytes), got '{magic}'.",
-        }
+        return _fail(
+            stage=1,
+            detected_type=magic,
+            error_en=f"Study plan upload requires a valid PDF, PNG, or JPEG (verified by magic bytes), got '{magic}'.",
+            error_ar=f"رفع الخطة الدراسية يتطلب ملف PDF أو صورة PNG/JPEG صالحة، لكن الملف المرفوع هو {magic_ar}.",
+        )
 
     # Stage 2: content / structure detector
     injection_flags: list[str] = []
@@ -130,17 +190,21 @@ def validate_upload(
         injection_flags = detect_prompt_injection(text)
         detected_slot, meta = _classify_text_slot(text)
         if detected_slot != target_slot:
-            return {
-                "ok": False,
-                "stage": 2,
-                "detected_type": magic,
-                "detected_slot": detected_slot,
-                "injection_flags": injection_flags,
-                "error": (
+            det_ar = _SLOT_LABELS_AR.get(detected_slot, detected_slot)
+            return _fail(
+                stage=2,
+                detected_type=magic,
+                detected_slot=detected_slot,
+                injection_flags=injection_flags,
+                error_en=(
                     f"Slot mismatch: you uploaded to '{target_slot}', "
                     f"but Stage 2 content detector classified this file as '{detected_slot}' ({meta.get('reason', '')})."
                 ),
-            }
+                error_ar=(
+                    f"عدم تطابق نوع الملف: حاولت الرفع في خانة «{slot_ar}»، "
+                    f"لكن فحص المحتوى أظهر أن الملف هو «{det_ar}». يُرجى رفعه في الخانة الصحيحة."
+                ),
+            )
         return {
             "ok": True,
             "stage": 2,
@@ -157,11 +221,22 @@ def validate_upload(
         try:
             doc = pymupdf.open(stream=data, filetype="pdf")
             if doc.page_count == 0:
-                return {"ok": False, "stage": 2, "detected_type": "pdf", "error": "PDF has 0 pages."}
+                doc.close()
+                return _fail(
+                    stage=2,
+                    detected_type="pdf",
+                    error_en="PDF has 0 pages. Please upload a valid study plan PDF.",
+                    error_ar="ملف الـ PDF لا يحتوي على أي صفحات. يُرجى رفع ملف خطة دراسية صالح.",
+                )
             all_text = "\n".join(page.get_text() for page in doc[:3])
             doc.close()
-        except Exception as exc:
-            return {"ok": False, "stage": 1, "detected_type": "pdf_corrupt", "error": f"Corrupted PDF: {exc}"}
+        except Exception:
+            return _fail(
+                stage=1,
+                detected_type="pdf_corrupt",
+                error_en="Corrupted or unreadable PDF file. Please export a fresh copy of your study plan and try again.",
+                error_ar="ملف الـ PDF تالف أو غير قابل للقراءة. يُرجى تصدير نسخة جديدة من خطتك الدراسية والمحاولة مرة أخرى.",
+            )
 
         injection_flags = detect_prompt_injection(all_text)
         # Reject obviously unrelated PDFs if text layer exists and has zero academic markers
@@ -173,14 +248,14 @@ def validate_upload(
                 for k in ["خطه", "الماده", "ماده", "الساعات", "التقدير", "العلامه", "المعدل", "code", "credits", "grade", "gpa", "study plan", "university", "جامعه"]
             )
             if not (has_digits_codes and has_academic):
-                return {
-                    "ok": False,
-                    "stage": 2,
-                    "detected_type": "pdf",
-                    "detected_slot": "unrelated_pdf",
-                    "injection_flags": injection_flags,
-                    "error": "Stage 2 rejected PDF: content does not look like a university study plan (missing course/grade/credit structure).",
-                }
+                return _fail(
+                    stage=2,
+                    detected_type="pdf",
+                    detected_slot="unrelated_pdf",
+                    injection_flags=injection_flags,
+                    error_en="Stage 2 rejected PDF: content does not look like a university study plan (missing course/grade/credit structure).",
+                    error_ar="تم رفض ملف الـ PDF: المحتوى لا يبدو كخطة دراسية جامعية (لا يحتوي على رموز مواد أو ساعات أو تقديرات).",
+                )
         return {
             "ok": True,
             "stage": 2,
@@ -199,14 +274,19 @@ def validate_upload(
         img = Image.open(io.BytesIO(data))
         w, h = img.size
         if w < 100 or h < 100:
-            return {
-                "ok": False,
-                "stage": 2,
-                "detected_type": magic,
-                "error": f"Image too small ({w}x{h}) to be a readable study plan.",
-            }
-    except Exception as exc:
-        return {"ok": False, "stage": 1, "detected_type": "image_corrupt", "error": f"Corrupted image: {exc}"}
+            return _fail(
+                stage=2,
+                detected_type=magic,
+                error_en=f"Image too small ({w}x{h}) to be a readable study plan. Please upload a clearer scan.",
+                error_ar=f"أبعاد الصورة صغيرة جداً ({w}×{h}) ولا يمكن قراءة الخطة الدراسية منها. يُرجى رفع صورة أوضح.",
+            )
+    except Exception:
+        return _fail(
+            stage=1,
+            detected_type="image_corrupt",
+            error_en="Corrupted or unreadable image file. Please upload a valid PNG or JPEG image.",
+            error_ar="ملف الصورة تالف أو غير قابل للقراءة. يُرجى رفع صورة PNG أو JPEG صالحة.",
+        )
 
     return {
         "ok": True,

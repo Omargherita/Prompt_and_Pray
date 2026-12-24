@@ -670,6 +670,16 @@ def validate_schedule_rules(
     total_credits = 0
     hard_count = 0
 
+    def _viol(rule: str, article: int, course: str, msg_en: str, msg_ar: str) -> dict[str, Any]:
+        return {
+            "rule": rule,
+            "article": article,
+            "course": course,
+            "message": msg_en,
+            "message_en": msg_en,
+            "message_ar": msg_ar,
+        }
+
     for sec in chosen_sections:
         code = sec["code"]
         chosen_codes.append(code)
@@ -682,27 +692,57 @@ def validate_schedule_rules(
 
         # R6: Offered
         if not sec.get("term"):
-            violations.append({"rule": "R6", "article": 8, "course": code, "message": f"{code} is not offered this term."})
+            violations.append(_viol("R6", 8, code, f"{code} is not offered this term.", f"المادة {code} غير مطروحة لهذا الفصل."))
         # R5: Seat free if seats listed
         if sec.get("seats_known", 0) == 1 and int(sec.get("seats") or 0) <= 0:
-            violations.append({"rule": "R5", "article": 10, "course": code, "message": f"{code} section {sec.get('section')} is full (0 seats)."})
+            violations.append(
+                _viol(
+                    "R5", 10, code,
+                    f"{code} section {sec.get('section')} is full (0 seats).",
+                    f"الشعبة {sec.get('section')} للمادة {code} ممتلئة (0 مقاعد متاحة).",
+                )
+            )
         # R7: Passed >= C cannot repeat
         if code in passed and passed[code] not in REPEATABLE_GRADES:
-            violations.append({"rule": "R7", "article": 12, "course": code, "message": f"{code} already passed with {passed[code]} (>= C); cannot repeat."})
+            violations.append(
+                _viol(
+                    "R7", 12, code,
+                    f"{code} already passed with {passed[code]} (>= C); cannot repeat.",
+                    f"المادة {code} مجتازة مسبقاً بتقدير {passed[code]} (C أو أعلى) ولا يجوز إعادتها.",
+                )
+            )
         # R1: Prerequisites (Policy Sign-Off #2 & #5)
         if course:
             for p in effective_prerequisites(course):
                 m_ch = re.match(r"^(\d+)CH$", p, re.I)
                 if m_ch:
                     if completed_hours < int(m_ch.group(1)):
-                        violations.append({"rule": "R1", "article": 6, "course": code, "message": f"{code} requires {p} (have {completed_hours})."})
+                        violations.append(
+                            _viol(
+                                "R1", 6, code,
+                                f"{code} requires {p} (have {completed_hours}).",
+                                f"المادة {code} تتطلب إنجاز {m_ch.group(1)} ساعة معتمدة (المنجز حالياً: {completed_hours}).",
+                            )
+                        )
                 elif p not in passed and p not in in_progress:
-                    violations.append({"rule": "R1", "article": 6, "course": code, "message": f"{code} missing prerequisite {p}."})
+                    violations.append(
+                        _viol(
+                            "R1", 6, code,
+                            f"{code} missing prerequisite {p}.",
+                            f"المادة {code} تتطلب اجتياز المتطلب السابق {p} أولاً.",
+                        )
+                    )
 
     # R8: Exactly one section per course
     for code, cnt in code_counts.items():
         if cnt > 1:
-            violations.append({"rule": "R8", "article": 10, "course": code, "message": f"{code} appears in {cnt} sections (max 1)."})
+            violations.append(
+                _viol(
+                    "R8", 10, code,
+                    f"{code} appears in {cnt} sections (max 1).",
+                    f"تم اختيار {cnt} شعب للمادة {code} (المسموح شعبة واحدة فقط لكل مادة).",
+                )
+            )
 
     # R2: Corequisites
     chosen_set = set(chosen_codes)
@@ -712,39 +752,83 @@ def validate_schedule_rules(
             continue
         for co in split_codes(course.get("corequisites", "")):
             if co not in passed and co not in in_progress and co not in chosen_set:
-                violations.append({"rule": "R2", "article": 7, "course": code, "message": f"{code} requires corequisite {co} in the same schedule."})
+                violations.append(
+                    _viol(
+                        "R2", 7, code,
+                        f"{code} requires corequisite {co} in the same schedule.",
+                        f"المادة {code} تتطلب تسجيل المتطلب المتزامن {co} في نفس الجدول.",
+                    )
+                )
 
     # R3: Time overlap (even 1 minute)
     for i in range(len(chosen_sections)):
         for j in range(i + 1, len(chosen_sections)):
             if sections_overlap(chosen_sections[i], chosen_sections[j]):
                 a, b = chosen_sections[i], chosen_sections[j]
-                violations.append({
-                    "rule": "R3", "article": 9,
-                    "course": f"{a['code']},{b['code']}",
-                    "message": f"Time overlap between {a['code']} sec {a['section']} and {b['code']} sec {b['section']}.",
-                })
+                violations.append(
+                    _viol(
+                        "R3", 9, f"{a['code']},{b['code']}",
+                        f"Time overlap between {a['code']} sec {a['section']} and {b['code']} sec {b['section']}.",
+                        f"يوجد تعارض زمني بين {a['code']} (شعبة {a['section']}) و{b['code']} (شعبة {b['section']}).",
+                    )
+                )
 
     # R4: Credit limits (Policy Sign-Off #3: summer max 9 / min 0; regular min 9, max 18 / 21 overload / 12 probation)
     if summer:
         if total_credits > 9:
-            violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Summer term maximum load is 9 credits, got {total_credits}."})
+            violations.append(
+                _viol(
+                    "R4", 4, "",
+                    f"Summer term maximum load is 9 credits, got {total_credits}.",
+                    f"الحد الأقصى في الفصل الصيفي هو 9 ساعات معتمدة (المختار حالياً: {total_credits}).",
+                )
+            )
     else:
         if on_probation:
             if total_credits > 12:
-                violations.append({"rule": "R4", "article": 5, "course": "", "message": f"On probation (GPA {gpa} < 2.0): max 12 credits, got {total_credits}."})
+                violations.append(
+                    _viol(
+                        "R4", 5, "",
+                        f"On probation (GPA {gpa} < 2.0): max 12 credits, got {total_credits}.",
+                        f"تحت الإنذار الأكاديمي (المعدل {gpa} < 2.0) الحد الأقصى 12 ساعة (المختار: {total_credits}).",
+                    )
+                )
         else:
             if total_credits > 21:
-                violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Absolute max is 21 credits, got {total_credits}."})
+                violations.append(
+                    _viol(
+                        "R4", 4, "",
+                        f"Absolute max is 21 credits, got {total_credits}.",
+                        f"الحد الأقصى المطلق هو 21 ساعة معتمدة (المختار: {total_credits}).",
+                    )
+                )
             elif total_credits > 18:
                 if gpa < 3.0 or not advisor_approved_overload:
-                    violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Over 18 credits ({total_credits}) requires GPA >= 3.0 and advisor approval."})
+                    violations.append(
+                        _viol(
+                            "R4", 4, "",
+                            f"Over 18 credits ({total_credits}) requires GPA >= 3.0 and advisor approval.",
+                            f"تجاوز 18 ساعة ({total_credits} ساعة) يشترط معدلاً ≥ 3.0 وموافقة المرشد الأكاديمي.",
+                        )
+                    )
         if total_credits < 9 and not allow_under_12_graduating:
-            violations.append({"rule": "R4", "article": 3, "course": "", "message": f"Minimum load is 9 credits, got {total_credits}."})
+            violations.append(
+                _viol(
+                    "R4", 3, "",
+                    f"Minimum load is 9 credits, got {total_credits}.",
+                    f"الحد الأدنى للعبء الدراسي هو 9 ساعات معتمدة (المختار: {total_credits}).",
+                )
+            )
 
     # R9: Max hard courses
     max_hard = 1 if on_probation else 2
     if hard_count > max_hard:
-        violations.append({"rule": "R9", "article": 11, "course": "", "message": f"Too many hard courses (difficulty >= 4): {hard_count} > max {max_hard}."})
+        violations.append(
+            _viol(
+                "R9", 11, "",
+                f"Too many hard courses (difficulty >= 4): {hard_count} > max {max_hard}.",
+                f"عدد المواد الصعبة (صعوبة ≥ 4) هو {hard_count} ويتجاوز الحد الأقصى المسموح ({max_hard}).",
+            )
+        )
 
     return violations
