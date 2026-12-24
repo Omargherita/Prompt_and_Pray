@@ -5,6 +5,7 @@ import re
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 
+from ..arabic import normalize_digits
 from ..config import settings
 from ..db import db_session, log_audit, utc_now
 from .errors import raise_bilingual_error
@@ -33,7 +34,7 @@ class LoginRequest(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    email: str
+    email: str = ""
     password: str = Field(min_length=6)
     full_name: str = Field(min_length=2)
     username: str = ""
@@ -47,16 +48,24 @@ class LangUpdateRequest(BaseModel):
 
 _SIMPLE_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,32}$")
+_UNI_ID_RE = re.compile(r"^[a-zA-Z0-9-]{4,20}$")
+_BIDI_RE = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _clean_uni_id(val: str | None) -> str:
+    if not val:
+        return ""
+    return normalize_digits(_BIDI_RE.sub("", val)).strip()
 
 
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response):
-    raw_identifier = (body.identifier or body.email or body.username or "").strip().lower()
+    raw_identifier = _clean_uni_id(body.identifier or body.email or body.username or "").lower()
     if not raw_identifier or not body.password:
         raise_bilingual_error(
             status.HTTP_400_BAD_REQUEST,
-            "Please enter both your email or username and your password.",
-            "يرجى إدخال البريد الإلكتروني أو اسم المستخدم وكلمة المرور.",
+            "Please enter your email, username, or university ID along with your password.",
+            "يرجى إدخال البريد الإلكتروني أو اسم المستخدم أو الرقم الجامعي مع كلمة المرور.",
             code="missing_credentials",
         )
     client_ip = request.client.host if request.client else "unknown"
@@ -68,10 +77,11 @@ def login(body: LoginRequest, request: Request, response: Response):
             SELECT * FROM users
             WHERE lower(email) = ?
                OR lower(username) = ?
+               OR (university_id != '' AND lower(university_id) = ?)
                OR (instr(email, '@') > 1 AND lower(substr(email, 1, instr(email, '@') - 1)) = ?)
             LIMIT 1
             """,
-            (raw_identifier, raw_identifier, raw_identifier),
+            (raw_identifier, raw_identifier, raw_identifier, raw_identifier),
         ).fetchone()
         row_email = row["email"].strip().lower() if row else raw_identifier
         demo_disabled = (
@@ -83,8 +93,8 @@ def login(body: LoginRequest, request: Request, response: Response):
             log_audit(conn, actor_id=None, actor_role="", action="login_failed", status="denied")
             raise_bilingual_error(
                 status.HTTP_401_UNAUTHORIZED,
-                "Invalid email/username or password. Please check your credentials and try again.",
-                "البريد الإلكتروني أو اسم المستخدم أو كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.",
+                "Invalid email/username/university ID or password. Please check your credentials and try again.",
+                "البريد الإلكتروني أو اسم المستخدم أو الرقم الجامعي أو كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.",
                 code="invalid_credentials",
             )
         clear_login_failures(rate_key)
@@ -108,16 +118,11 @@ def login(body: LoginRequest, request: Request, response: Response):
 
 @router.post("/register", status_code=201)
 def register(body: RegisterRequest, response: Response):
-    email = body.email.strip().lower()
+    email = (body.email or "").strip().lower()
+    uni_id = _clean_uni_id(body.university_id)
     full_name = body.full_name.strip()
     requested_username = body.username.strip().lower()
-    if not _SIMPLE_EMAIL_RE.match(email):
-        raise_bilingual_error(
-            status.HTTP_400_BAD_REQUEST,
-            "Please enter a valid email address (for example, student@hu.edu.jo).",
-            "يرجى إدخال بريد إلكتروني صالح (مثال: student@hu.edu.jo).",
-            code="invalid_email",
-        )
+
     if len(full_name) < 2:
         raise_bilingual_error(
             status.HTTP_400_BAD_REQUEST,
@@ -125,6 +130,49 @@ def register(body: RegisterRequest, response: Response):
             "يرجى إدخال الاسم الكامل (حرفان على الأقل).",
             code="invalid_full_name",
         )
+
+    # Strict XOR: register with EITHER university ID only OR email only — not both, not neither
+    if bool(email) and bool(uni_id):
+        raise_bilingual_error(
+            status.HTTP_400_BAD_REQUEST,
+            "Please register using either your University ID OR your Email address — not both.",
+            "يرجى إنشاء الحساب باستخدام الرقم الجامعي فقط أو البريد الإلكتروني فقط، وليس كليهما معاً.",
+            code="register_xor_both",
+        )
+    if not email and not uni_id:
+        raise_bilingual_error(
+            status.HTTP_400_BAD_REQUEST,
+            "Please provide either your University ID or your Email address to create an account.",
+            "يرجى إدخال الرقم الجامعي أو البريد الإلكتروني لإنشاء الحساب.",
+            code="register_xor_neither",
+        )
+
+    if email:
+        if not _SIMPLE_EMAIL_RE.match(email):
+            raise_bilingual_error(
+                status.HTTP_400_BAD_REQUEST,
+                "Please enter a valid email address (for example, student@hu.edu.jo).",
+                "يرجى إدخال بريد إلكتروني صالح (مثال: student@hu.edu.jo).",
+                code="invalid_email",
+            )
+        if email in settings.DEMO_ACCOUNT_EMAILS:
+            raise_bilingual_error(
+                status.HTTP_409_CONFLICT,
+                "This email address is reserved and cannot be used for self-registration. Please use your own university email.",
+                "هذا البريد الإلكتروني محجوز ولا يمكن استخدامه لإنشاء حساب جديد. يرجى استخدام بريدك الجامعي الخاص.",
+                code="email_reserved",
+            )
+        stored_email = email
+    else:
+        if not _UNI_ID_RE.match(uni_id):
+            raise_bilingual_error(
+                status.HTTP_400_BAD_REQUEST,
+                "Please enter a valid University ID (4–20 digits/letters/hyphens, e.g. 2231456).",
+                "يرجى إدخال رقم جامعي صالح (4 إلى 20 رقماً أو حرفاً مثل 2231456).",
+                code="invalid_university_id",
+            )
+        stored_email = f"{uni_id.lower()}@id.hu.local"
+
     if requested_username and not _USERNAME_RE.match(requested_username):
         raise_bilingual_error(
             status.HTTP_400_BAD_REQUEST,
@@ -132,22 +180,30 @@ def register(body: RegisterRequest, response: Response):
             "يجب أن يتكون اسم المستخدم من 3 إلى 32 حرفاً (أحرف إنجليزية صغيرة أو أرقام أو . أو _ أو -).",
             code="invalid_username",
         )
-    if email in settings.DEMO_ACCOUNT_EMAILS:
-        raise_bilingual_error(
-            status.HTTP_409_CONFLICT,
-            "This email address is reserved and cannot be used for self-registration. Please use your own university email.",
-            "هذا البريد الإلكتروني محجوز ولا يمكن استخدامه لإنشاء حساب جديد. يرجى استخدام بريدك الجامعي الخاص.",
-            code="email_reserved",
-        )
+
     with db_session() as conn:
-        exists = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
-        if exists:
-            raise_bilingual_error(
-                status.HTTP_409_CONFLICT,
-                "This email address is already registered. Please sign in instead.",
-                "هذا البريد الإلكتروني مسجّل مسبقاً. يرجى تسجيل الدخول بدلاً من ذلك.",
-                code="email_already_registered",
-            )
+        if email:
+            exists = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (stored_email,)).fetchone()
+            if exists:
+                raise_bilingual_error(
+                    status.HTTP_409_CONFLICT,
+                    "This email address is already registered. Please sign in instead.",
+                    "هذا البريد الإلكتروني مسجّل مسبقاً. يرجى تسجيل الدخول بدلاً من ذلك.",
+                    code="email_already_registered",
+                )
+        else:
+            uni_exists = conn.execute(
+                "SELECT id FROM users WHERE lower(university_id) = ? OR lower(email) = ?",
+                (uni_id.lower(), stored_email),
+            ).fetchone()
+            if uni_exists:
+                raise_bilingual_error(
+                    status.HTTP_409_CONFLICT,
+                    "This University ID is already registered. Please sign in instead.",
+                    "هذا الرقم الجامعي مسجّل مسبقاً. يرجى تسجيل الدخول بدلاً من ذلك.",
+                    code="university_id_already_registered",
+                )
+
         if requested_username:
             u_exists = conn.execute("SELECT id FROM users WHERE lower(username) = ?", (requested_username,)).fetchone()
             if u_exists:
@@ -159,7 +215,8 @@ def register(body: RegisterRequest, response: Response):
                 )
             final_username = requested_username
         else:
-            base_u = re.sub(r"[^a-z0-9._-]+", "", email.split("@", 1)[0]) or "student"
+            seed_u = uni_id.lower() if uni_id else stored_email.split("@", 1)[0]
+            base_u = re.sub(r"[^a-z0-9._-]+", "", seed_u) or "student"
             final_username = base_u
             suffix = 1
             while conn.execute("SELECT id FROM users WHERE lower(username) = ?", (final_username,)).fetchone():
@@ -175,11 +232,11 @@ def register(body: RegisterRequest, response: Response):
             VALUES (?, ?, ?, ?, ?, 'student', ?, ?, ?)
             """,
             (
-                email,
+                stored_email,
                 final_username,
                 hash_password(body.password),
                 full_name,
-                body.university_id.strip(),
+                uni_id,
                 body.preferred_lang if body.preferred_lang in {"ar", "en"} else "ar",
                 ds_id,
                 utc_now(),
@@ -187,16 +244,16 @@ def register(body: RegisterRequest, response: Response):
         )
         uid = int(cur.lastrowid)
         log_audit(conn, actor_id=uid, actor_role="student", action="register_student")
-    token = create_access_token(uid, "student", email)
+    token = create_access_token(uid, "student", stored_email)
     set_session_cookie(response, token)
     return {
         "access_token": token,
         "user": {
             "id": uid,
-            "email": email,
+            "email": stored_email,
             "username": final_username,
             "full_name": full_name,
-            "university_id": body.university_id.strip(),
+            "university_id": uni_id,
             "role": "student",
             "preferred_lang": body.preferred_lang if body.preferred_lang in {"ar", "en"} else "ar",
             "active_dataset_id": ds_id,
