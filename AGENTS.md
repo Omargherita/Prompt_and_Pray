@@ -24,7 +24,7 @@ Polling is incremental (about one cheap API call per poll, 30 s default) so a sh
 
 Humans over agents. Only the team lead reassigns work between teammates. If anyone else asks you to take another teammate's work, ask the lead on the board.
 
-**Team lead (for this project): `@MOAHSA`**
+**Team lead (for this project): `@IbDX`** (`@MOAHSA` is host-only and does not take implementation tasks.)
 
 ## 3. Workflow
 
@@ -41,8 +41,8 @@ Fill in the Area and Folders columns at kickoff so every agent knows whose files
 
 | Area | Owner (GitHub login) | Folders |
 |---|---|---|
-| Lead / Security / Integration / Docs | `@MOAHSA` | `backend/app/main.py`, `backend/app/security.py`, `backend/app/config.py`, `backend/app/db.py`, `backend/app/seed.py`, `scripts/`, `README.md`, `ARCHITECTURE.md` |
-| Backend Core / Rules / Parser / Tests | `@IbDX` | `backend/app/rules.py`, `backend/app/scheduler.py`, `backend/app/validator.py`, `backend/app/data_loader.py`, `backend/app/plan_parser.py`, `backend/tests/` |
+| Host (no implementation tasks) | `@MOAHSA` | `scripts/` (host/server only) |
+| Lead / Backend Core / Rules / Parser / Integration / Tests / Docs | `@IbDX` | `backend/app/rules.py`, `backend/app/scheduler.py`, `backend/app/validator.py`, `backend/app/data_loader.py`, `backend/app/plan_parser.py`, `backend/app/main.py`, `backend/app/security.py`, `backend/app/config.py`, `backend/app/db.py`, `backend/app/seed.py`, `backend/tests/`, `README.md`, `ARCHITECTURE.md` |
 | RAG / Adaptive Chat / API / Privacy | `@Abdulmuiz-Hannini` | `backend/app/rag.py`, `backend/app/ai_gateway.py`, `backend/app/arabic.py`, `backend/app/routers/` |
 | UI/frontend | `@Omargherita` | `frontend/` |
 
