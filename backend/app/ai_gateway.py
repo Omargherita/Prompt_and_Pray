@@ -259,13 +259,17 @@ def invoke_configured_ai_text(
         resolved = (detected_map.get(binary) or {}).get("path") or shutil.which(binary)
         if not resolved:
             return {"used_external": False, "provider": f"cli_agent:{binary}", "text": "", "outbound_ai_log_id": ai_log_id}
+        model = str(cfg.get("model") or "").strip()
+        agy_cmd = [resolved, "-p", full_prompt, "--output-format", "text", "--disable-slash-commands"]
+        if model and model.lower() not in {"default", "deterministic-local"}:
+            agy_cmd.extend(["--model", model])
         cmd_map = {
             "codex": [resolved, "exec", full_prompt],
             "gemini": [resolved, "-p", full_prompt],
             "claude": [resolved, "-p", full_prompt],
             "t3": [resolved, "-p", full_prompt],
             "t3-code": [resolved, "-p", full_prompt],
-            "agy": [resolved, "-p", full_prompt],
+            "agy": agy_cmd,
             "opencode": [resolved, "run", full_prompt],
             "aider": [resolved, "--message", full_prompt, "--yes-always", "--no-git"],
         }
@@ -278,7 +282,7 @@ def invoke_configured_ai_text(
                 shell=False,
                 capture_output=True,
                 text=True,
-                timeout=25,
+                timeout=60,
                 check=False,
             )
             out = (proc.stdout or "").strip()
@@ -456,6 +460,7 @@ def fetch_available_ai_models(
         detected_map = {item["name"]: item for item in detect_installed_cli_binaries()}
         resolved = (detected_map.get(eff_cli) or {}).get("path") or shutil.which(eff_cli)
         probe_cmds: dict[str, list[str]] = {
+            "agy": [resolved, "models"] if resolved else [],
             "opencode": [resolved, "models"] if resolved else [],
             "aider": [resolved, "--list-models", ""] if resolved else [],
         }
@@ -467,19 +472,46 @@ def fetch_available_ai_models(
                     shell=False,
                     capture_output=True,
                     text=True,
-                    timeout=5,
+                    timeout=10,
                     check=False,
                 )
                 if proc.returncode == 0 and proc.stdout:
                     parsed: list[dict[str, str]] = []
-                    for line in proc.stdout.splitlines():
-                        tok = line.strip().lstrip("-*•").strip()
-                        if not tok or " " in tok or len(tok) > 80:
+                    if eff_cli == "agy":
+                        parsed.append({"id": "default", "label": "Antigravity Default Profile"})
+                    for raw_line in proc.stdout.splitlines():
+                        clean_line = re.sub(r"\x1b\[[0-9;]*m", "", raw_line).strip().lstrip("-*•►▶ ").strip()
+                        if not clean_line:
                             continue
-                        if "/" in tok or any(k in tok.lower() for k in ("gpt", "claude", "gemini", "deepseek", "o1", "o3", "o4")):
-                            parsed.append({"id": tok, "label": tok})
+                        parts = clean_line.split()
+                        tok = parts[0].strip(",:|()[]")
+                        if not tok or len(tok) > 80:
+                            continue
+                        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{2,79}", tok):
+                            continue
+                        if "/" in tok or any(
+                            k in tok.lower()
+                            for k in (
+                                "gpt",
+                                "claude",
+                                "gemini",
+                                "deepseek",
+                                "o1",
+                                "o3",
+                                "o4",
+                                "helium",
+                                "hydrogen",
+                                "neon",
+                                "carbon",
+                                "argon",
+                                "orchestrator",
+                            )
+                        ):
+                            rest = " ".join(parts[1:]).strip("—- ")
+                            label = f"{tok} — {rest}" if rest else tok
+                            parsed.append({"id": tok, "label": label})
                     cleaned = _dedupe_models(parsed)[:40]
-                    if cleaned:
+                    if cleaned and not (len(cleaned) == 1 and cleaned[0]["id"] == "default"):
                         return {"provider": provider, "source": "live", "models": cleaned}
             except Exception:
                 pass

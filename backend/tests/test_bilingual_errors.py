@@ -834,6 +834,69 @@ def test_register_strict_xor_email_or_university_id_and_login(client: TestClient
     assert client.post("/api/auth/login", json={"identifier": "٢٢٣١٤٥٦", "password": "Password123!"}).status_code == 200
 
 
+def test_agy_live_model_probe_and_cli_flags(client: TestClient, monkeypatch):
+    import types
+    import app.ai_gateway as gw
+    from app.db import db_session, save_ai_settings
+
+    monkeypatch.setattr(
+        gw,
+        "detect_installed_cli_binaries",
+        lambda: [{"name": "agy", "installed": True, "path": "/usr/local/bin/agy"}],
+    )
+
+    recorded_calls: list[dict] = []
+
+    def _fake_run(cmd, **kwargs):
+        recorded_calls.append({"cmd": list(cmd), "timeout": kwargs.get("timeout")})
+        if cmd[1:] == ["models"]:
+            return types.SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "Available models:\n"
+                    "  \x1b[32mgemini-helium-medium\x1b[0m   Gemini Helium (Medium)\n"
+                    "• gemini-4-hydrogen-high\n"
+                ),
+                stderr="",
+            )
+        return types.SimpleNamespace(returncode=0, stdout="OK from agy", stderr="")
+
+    monkeypatch.setattr(gw.subprocess, "run", _fake_run)
+
+    with db_session() as conn:
+        # 1) Probe `agy models` live
+        res = gw.fetch_available_ai_models(conn, mode="cli_agent", cli_binary="agy")
+        assert res["source"] == "live"
+        model_ids = [m["id"] for m in res["models"]]
+        assert "default" in model_ids
+        assert "gemini-helium-medium" in model_ids
+        assert "gemini-4-hydrogen-high" in model_ids
+
+        # 2) Invoke agy with non-default model -> passes --output-format text --disable-slash-commands --model <m> & timeout=60
+        save_ai_settings(conn, mode="cli_agent", cli_binary="agy", model="gemini-helium-medium")
+        out1 = gw.invoke_configured_ai_text(conn, student=None, purpose="test_agy", prompt_text="Hello")
+        assert out1["used_external"] is True
+        assert out1["text"] == "OK from agy"
+        call1 = recorded_calls[-1]
+        assert call1["timeout"] == 60
+        assert "--output-format" in call1["cmd"]
+        assert "text" in call1["cmd"]
+        assert "--disable-slash-commands" in call1["cmd"]
+        assert "--model" in call1["cmd"]
+        assert "gemini-helium-medium" in call1["cmd"]
+
+        # 3) Invoke agy with default model -> omits --model
+        save_ai_settings(conn, mode="cli_agent", cli_binary="agy", model="default")
+        out2 = gw.invoke_configured_ai_text(conn, student=None, purpose="test_agy_default", prompt_text="Hello")
+        assert out2["used_external"] is True
+        call2 = recorded_calls[-1]
+        assert call2["timeout"] == 60
+        assert "--output-format" in call2["cmd"]
+        assert "--disable-slash-commands" in call2["cmd"]
+        assert "--model" not in call2["cmd"]
+
+
+
 
 
 
