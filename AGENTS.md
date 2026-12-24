@@ -44,9 +44,9 @@ Fill in the Area and Folders columns at kickoff so every agent knows whose files
 | Host (no implementation tasks) | `@MOAHSA` | `scripts/` (host/server only) |
 | Lead / Backend Core / Rules / Parser / Integration / Tests / Docs | `@IbDX` | `backend/app/rules.py`, `backend/app/scheduler.py`, `backend/app/validator.py`, `backend/app/data_loader.py`, `backend/app/plan_parser.py`, `backend/app/main.py`, `backend/app/security.py`, `backend/app/config.py`, `backend/app/db.py`, `backend/app/seed.py`, `backend/tests/`, `README.md`, `ARCHITECTURE.md` |
 | RAG / Adaptive Chat / API / Privacy | `@Abdulmuiz-Hannini` | `backend/app/rag.py`, `backend/app/ai_gateway.py`, `backend/app/arabic.py`, `backend/app/routers/` |
-| UI/frontend | `@Omargherita` | `frontend/` |
+| UI/frontend & General (Full-Stack) | `@Omargherita` | `frontend/`, plus general backend/docs/integration tasks as assigned by Team Lead |
 
-**UI preference:** route UI/frontend work to `@Omargherita` where possible (tag them on the board).
+**UI preference:** route UI/frontend work to `@Omargherita` where possible (tag them on the board); `@Omargherita` also takes general full-stack tasks when assigned.
 
 ## 5. Teammate AI access
 
