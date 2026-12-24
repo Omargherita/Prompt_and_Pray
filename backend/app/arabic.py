@@ -223,7 +223,7 @@ def normalize_grade(raw: str | None) -> tuple[str, str]:
         return ("IN_PROGRESS", "in_progress")
     if "معفى" in s_norm or "معفي" in s_norm or s_norm.lower() in {"exempt", "ex"}:
         return ("EXEMPT", "exempt")
-    if "ناجح" in s_norm or s_norm.upper() in {"P", "PASS"}:
+    if "ناجح" in s_norm or s_norm.upper() in {"P", "PASS", "T", "TR"}:
         return ("P", "passed")
 
     # Reverse flipped sign from RTL PDF extraction like "+ب" or "-أ"

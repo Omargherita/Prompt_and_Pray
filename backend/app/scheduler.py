@@ -4,6 +4,7 @@ from typing import Any
 
 from .rules import (
     _quote_for_article,
+    is_summer_term,
     parse_days,
     sections_overlap,
     split_codes,
@@ -96,17 +97,29 @@ def generate_schedules(
     gpa = float(standing["gpa"])
     advisor_approved = bool(conditions.get("advisor_approved_overload", False))
 
-    # Clamp requested credits strictly by R4 (prompt injection can NEVER raise this!)
+    # Clamp requested credits strictly by R4 (Policy Sign-Off #3: summer max 9 / min 0; regular min 9)
+    inferred_term = next(
+        (s.get("term") for e in eligibility for s in (e.get("sections") or []) if s.get("term")),
+        None,
+    )
+    summer = is_summer_term(inferred_term)
     requested_credits = conditions.get("target_credits")
-    rule_max_credits = 12 if on_probation else (21 if (advisor_approved and gpa >= 3.0) else 18)
-    rule_min_credits = 12
+    if summer:
+        rule_max_credits = 9
+        rule_min_credits = 0
+    else:
+        rule_max_credits = 12 if on_probation else (21 if (advisor_approved and gpa >= 3.0) else 18)
+        rule_min_credits = 9
     notices_ar: list[str] = []
     notices_en: list[str] = []
 
     if requested_credits is not None:
         req_int = int(requested_credits)
         if req_int > rule_max_credits:
-            if on_probation:
+            if summer:
+                notices_ar.append(f"طُلبت {req_int} ساعة، لكن الحد الأقصى في الفصل الصيفي هو 9 ساعات (المادة 4).")
+                notices_en.append(f"Requested {req_int} credits, but summer term maximum is 9 credits (Art. 4).")
+            elif on_probation:
                 notices_ar.append(f"طُلبت {req_int} ساعة، لكن الحد الأقصى تحت الإنذار الأكاديمي (معدلك {gpa} < 2.0) هو 12 ساعة (المادة 5).")
                 notices_en.append(f"Requested {req_int} credits, but probation cap (GPA {gpa} < 2.0) is 12 credits (Art. 5).")
             elif req_int > 21:
@@ -117,13 +130,13 @@ def generate_schedules(
                 notices_en.append(f"Requested {req_int} credits, but exceeding 18 requires GPA >= 3.0 and advisor approval (Art. 4).")
             target_credits = rule_max_credits
         elif req_int < rule_min_credits:
-            notices_ar.append(f"الحد الأدنى للعبء الدراسي في الفصل الرئيسي هو 12 ساعة (المادة 3).")
-            notices_en.append(f"Minimum load in a regular term is 12 credits (Art. 3).")
+            notices_ar.append("الحد الأدنى للعبء الدراسي في الفصل الرئيسي هو 9 ساعات (المادة 3).")
+            notices_en.append("Minimum load in a regular term is 9 credits (Art. 3).")
             target_credits = req_int
         else:
             target_credits = req_int
     else:
-        target_credits = min(15, rule_max_credits)
+        target_credits = min(9 if summer else 15, rule_max_credits)
 
     max_hard = 1 if on_probation else 2
     passed = standing["passed_grades"]
@@ -307,7 +320,8 @@ def generate_schedules(
             courses_by_code=course_map,
             standing=standing,
             advisor_approved_overload=advisor_approved,
-            allow_under_12_graduating=(total_cr < 12),
+            allow_under_12_graduating=(total_cr < rule_min_credits),
+            term=inferred_term,
         )
         # Flag conditional courses inside this schedule
         cond_notes = []
@@ -319,9 +333,9 @@ def generate_schedules(
         if total_cr < target_credits:
             unsat = list(unsat) + [f"Achieved {total_cr} of requested {target_credits} credits due to eligibility/time/rule limits."]
 
-        if total_cr < 12:
-            notices_ar.append(f"الحد الأقصى الممكن من الساعات الصالحة هذا الفصل هو {total_cr} ساعة فقط (أقل من الحد الأدنى 12 ساعة وفق المادة 3).")
-            notices_en.append(f"Maximum valid credits available this term is {total_cr} (below the 12-credit minimum in Art. 3).")
+        if total_cr < rule_min_credits:
+            notices_ar.append(f"الحد الأقصى الممكن من الساعات الصالحة هذا الفصل هو {total_cr} ساعة فقط (أقل من الحد الأدنى {rule_min_credits} ساعات وفق المادة 3).")
+            notices_en.append(f"Maximum valid credits available this term is {total_cr} (below the {rule_min_credits}-credit minimum in Art. 3).")
 
         schedules_out.append(
             {
