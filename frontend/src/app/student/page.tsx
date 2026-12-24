@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Trash2,
 } from "lucide-react";
+import { datasetLabel } from "@/lib/datasetLabel";
 import { Navbar } from "@/components/Navbar";
 import { Bidi } from "@/components/BidiText";
 import { CitationList } from "@/components/CitationBadge";
@@ -280,7 +281,7 @@ export default function StudentPage() {
       <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 space-y-5">
         <div className="workspace-title">
           <h2>{lang === "ar" ? "التسجيل الفصلي" : "Semester planning"}</h2>
-          {dataset && <p><bdi>{lang === "ar" ? dataset.label_ar : dataset.label_en}</bdi></p>}
+          {dataset && <p><bdi>{datasetLabel(dataset, lang)}</bdi></p>}
         </div>
         {st && (
           <div className="standing grid grid-cols-2 sm:grid-cols-4">
@@ -728,8 +729,8 @@ export default function StudentPage() {
                         }
                       }}
                     >
-                      <option value="northfield_4_0">University Art. 15 (A=4.0, A-=3.7)</option>
-                      <option value="jordan_4_0">Jordan Quarter-Step (A+=4.0, A=3.75, A-=3.5)</option>
+                      <option value="northfield_4_0">{lang === "ar" ? "المادة 15 (تجريبي)" : "Demo Art. 15"} (A=4.0, A-=3.7)</option>
+                      <option value="jordan_4_0">{lang === "ar" ? "السلم الأردني" : "Jordan Quarter-Step"} (A+=4.0, A=3.75, A-=3.5)</option>
                     </select>
                   </div>
                   {verifyError && <p role="alert" className="text-sm text-[var(--danger)]">
@@ -752,7 +753,7 @@ export default function StudentPage() {
                       <div className="font-bold"><Bidi>{v.comparison.gpa_delta ?? "—"}</Bidi></div>
                     </div>
                     <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5">
-                      <div className="text-xs text-[var(--ink-muted)]">{lang === "ar" ? "الجامعة / الأردني" : "University / Jordan"}</div>
+                      <div className="text-xs text-[var(--ink-muted)]">{lang === "ar" ? "التجريبي / الأردني" : "Demo / Jordan"}</div>
                       <div className="font-bold text-[11px]">
                         <Bidi>{`${v.dual_scale_comparison.northfield_4_0.toFixed(2)} / ${v.dual_scale_comparison.jordan_4_0.toFixed(2)}`}</Bidi>
                       </div>

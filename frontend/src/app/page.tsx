@@ -7,16 +7,15 @@ import { Navbar } from "@/components/Navbar";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { User } from "@/lib/types";
-import { Bidi } from "@/components/BidiText";
 
 const DEMO_USERS = [
-  { labelAr: "مشرف التسجيل", labelEn: "Registration Admin", email: "admin@northfield.edu", pw: "Admin123!", noteAr: "إدارة البيانات", note: "Datasets" },
-  { labelAr: "مرشد أكاديمي", labelEn: "Academic advisor", email: "advisor@northfield.edu", pw: "Advisor123!", noteAr: "جلسات الإرشاد", note: "Sessions" },
-  { labelAr: "سارة محمود (s1001)", labelEn: "Sara Mahmoud (s1001)", email: "sara@northfield.edu", pw: "Student123!", noteAr: "معدل 2.87", note: "GPA 2.87" },
-  { labelAr: "ليث عمران (s1002)", labelEn: "Laith Omran (s1002)", email: "laith@northfield.edu", pw: "Student123!", noteAr: "معدل 3.45", note: "GPA 3.45" },
-  { labelAr: "جود رامي (s1003 إنذار)", labelEn: "Jude Rami (s1003 Probation)", email: "jude@northfield.edu", pw: "Student123!", noteAr: "إنذار أكاديمي", note: "Max 12 credits" },
-  { labelAr: "ريم خالد (التقرير البديل)", labelEn: "Reem Khaled (report-sample)", email: "reem@northfield.edu", pw: "Student123!", noteAr: "معدل 2.83", note: "GPA 2.83" },
-];
+  { labelAr: "مشرف التسجيل", labelEn: "Registration Admin", role: "roleAdmin", email: "admin@northfield.edu", pw: "Admin123!", noteAr: "إدارة البيانات", note: "Datasets" },
+  { labelAr: "مرشد أكاديمي", labelEn: "Academic advisor", role: "roleAdvisor", email: "advisor@northfield.edu", pw: "Advisor123!", noteAr: "جلسات الإرشاد", note: "Sessions" },
+  { labelAr: "سارة محمود (s1001)", labelEn: "Sara Mahmoud (s1001)", role: "roleStudent", email: "sara@northfield.edu", pw: "Student123!", noteAr: "معدل 2.87", note: "GPA 2.87" },
+  { labelAr: "ليث عمران (s1002)", labelEn: "Laith Omran (s1002)", role: "roleStudent", email: "laith@northfield.edu", pw: "Student123!", noteAr: "معدل 3.45", note: "GPA 3.45" },
+  { labelAr: "جود رامي (s1003 إنذار)", labelEn: "Jude Rami (s1003 Probation)", role: "roleStudent", email: "jude@northfield.edu", pw: "Student123!", noteAr: "إنذار أكاديمي", note: "Max 12 credits" },
+  { labelAr: "ريم خالد (التقرير البديل)", labelEn: "Reem Khaled (report-sample)", role: "roleStudent", email: "reem@northfield.edu", pw: "Student123!", noteAr: "معدل 2.83", note: "GPA 2.83" },
+] as const;
 
 export default function HomePage() {
   const { lang, t } = useI18n();
@@ -81,7 +80,7 @@ export default function HomePage() {
         <div className="entry">
           <section className="term">
             <div>
-              <Bidi>{t("universityName")}</Bidi>
+              <bdi>{t("universityName")}</bdi>
               <h2>{lang === "ar" ? "خطّط لفصلك الدراسي" : "Plan your semester"}</h2>
               <p>{t("appTagline")}</p>
             </div>
@@ -181,7 +180,7 @@ export default function HomePage() {
               <button key={u.email} disabled={loading} onClick={() => quickLogin(u.email, u.pw)}>
                 <span>
                   <strong>{lang === "ar" ? u.labelAr : u.labelEn}</strong>
-                  <Bidi>{lang === "ar" ? "حساب تجريبي للجامعة الهاشمية" : "Hashemite University demo account"}</Bidi>
+                  <bdi>{t(u.role)}</bdi>
                 </span>
                 <small><bdi>{lang === "ar" ? u.noteAr : u.note}</bdi></small>
               </button>
