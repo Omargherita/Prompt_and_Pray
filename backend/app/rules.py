@@ -649,12 +649,14 @@ def validate_schedule_rules(
     advisor_approved_overload: bool = False,
     allow_under_12_graduating: bool = False,
     term: str | None = None,
+    semester_type: str | None = None,
 ) -> list[dict[str, Any]]:
     """Validate a candidate schedule against ALL 9 mandatory rules (R1–R9).
 
     Policy Sign-Off updates:
     - #2: 1910011250 requires BOTH 1910011110 and 1910011111.
-    - #3: Summer term (-S/-3) max 9 credits (min 0). Regular term min 9 credits (max 18, 21 overload, 12 probation).
+    - #3: Summer term (-S/-3 or semester_type='summer') max 9 credits (min 0).
+      First/Second regular term min 9 credits (max 18, 21 overload, 12 probation).
     - #5: 80CH/90CH gates use completed_hours_without_remedial (excludes remedial 99 & exempt).
 
     Returns list of violations; empty list means 100% valid schedule.
@@ -666,7 +668,8 @@ def validate_schedule_rules(
     on_probation = bool(standing["on_probation"])
     gpa = float(standing["gpa"])
     inferred_term = term or next((s.get("term") for s in chosen_sections if s.get("term")), None)
-    summer = is_summer_term(inferred_term)
+    sem_norm = (semester_type or "").strip().lower()
+    summer = (sem_norm == "summer") if sem_norm in {"first", "second", "summer"} else is_summer_term(inferred_term)
 
     chosen_codes: list[str] = []
     code_counts: dict[str, int] = {}
