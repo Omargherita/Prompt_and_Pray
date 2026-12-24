@@ -44,10 +44,29 @@ def _resolve_dataset_id(conn, user: dict[str, Any], requested_ds: int | None = N
     return int(row["id"])
 
 
+def _unpack_bilingual_list(raw_json: str | None) -> tuple[list[str], list[str]]:
+    """Decode either legacy JSON list or {'en': [...], 'ar': [...]} object into (en_list, ar_list)."""
+    parsed = json.loads(raw_json or "[]")
+    if isinstance(parsed, dict):
+        en_list = [str(x) for x in (parsed.get("en") or [])]
+        ar_list = [str(x) for x in (parsed.get("ar") or [])]
+        return en_list, ar_list
+    if isinstance(parsed, list):
+        items = [str(x) for x in parsed]
+        return items, list(items)
+    return [], []
+
+
 def _load_plan_full(conn, plan_row: Any) -> dict[str, Any]:
     plan = dict(plan_row)
-    plan["questions"] = json.loads(plan.pop("questions_json") or "[]")
-    plan["warnings"] = json.loads(plan.pop("warnings_json") or "[]")
+    questions_en, questions_ar = _unpack_bilingual_list(plan.pop("questions_json", "[]"))
+    warnings_en, warnings_ar = _unpack_bilingual_list(plan.pop("warnings_json", "[]"))
+    plan["questions"] = questions_en
+    plan["questions_en"] = questions_en
+    plan["questions_ar"] = questions_ar
+    plan["warnings"] = warnings_en
+    plan["warnings_en"] = warnings_en
+    plan["warnings_ar"] = warnings_ar
     plan["bucket_summary"] = json.loads(plan.pop("bucket_summary_json") or "{}")
     plan["injection_flags"] = json.loads(plan.pop("injection_flags_json") or "[]")
     courses = [
@@ -198,9 +217,13 @@ async def upload_study_plan(
             gpa_tolerance=0.01,
             hours_tolerance=0,
         )
-        questions = list(parsed["questions"])
+        questions = list(parsed.get("questions") or [])
+        questions_ar = list(parsed.get("questions_ar") or [])
+        warnings_en = list(parsed.get("warnings") or [])
+        warnings_ar = list(parsed.get("warnings_ar") or [])
         if verifier["status"] == "suspected_tampering_or_ocr_error":
             questions.append(verifier["summary_en"])
+            questions_ar.append(verifier["summary_ar"])
             log_audit(
                 conn, actor_id=student["id"], actor_role="student",
                 action="suspected_gpa_tampering", resource_type="study_plan",
@@ -213,7 +236,10 @@ async def upload_study_plan(
         all_injections = sorted(set((validation.get("injection_flags") or []) + (parsed.get("injection_flags") or [])))
         if all_injections:
             questions.append(
-                f"Security notice: ignored untrusted instruction-like text found inside file ({', '.join(all_injections)}). / تنبيه أمني: تم تجاهل نص يشبه التعليمات داخل الملف ومعاملته كبيانات غير موثوقة."
+                f"Security notice: ignored untrusted instruction-like text found inside file ({', '.join(all_injections)})."
+            )
+            questions_ar.append(
+                f"تنبيه أمني: تم تجاهل نص يشبه التعليمات داخل الملف ومعاملته كبيانات غير موثوقة ({', '.join(all_injections)})."
             )
 
         # Save redacted preview image & isolated raw upload (non-executable .dat)
@@ -237,8 +263,8 @@ async def upload_study_plan(
                 masked_name, parsed["parser_method"], parsed["printed_gpa"], parsed["printed_hours"], parsed["plan_total_hours"],
                 standing["gpa"], standing["completed_hours"], standing["passed_plan_hours"], standing["exempt_hours"],
                 standing["in_progress_hours"], standing["standing"],
-                json.dumps(questions, ensure_ascii=False),
-                json.dumps(parsed["warnings"], ensure_ascii=False),
+                json.dumps({"en": questions, "ar": questions_ar}, ensure_ascii=False),
+                json.dumps({"en": warnings_en, "ar": warnings_ar}, ensure_ascii=False),
                 json.dumps(parsed["bucket_summary"], ensure_ascii=False),
                 json.dumps(all_injections, ensure_ascii=False),
                 utc_now(),
