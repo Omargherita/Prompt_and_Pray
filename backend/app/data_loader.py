@@ -28,14 +28,15 @@ def load_catalog_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], list[str]]
     text = raw.decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
-        raise ValueError("Catalog CSV has no header row.")
+        raise ValueError("ملف دليل المواد (Catalog CSV) لا يحتوي على صف عناوين. | Catalog CSV has no header row.")
     fields = {f.strip().lower() for f in reader.fieldnames if f}
     # Guard against timetable CSV passed directly into catalog loader
     if "section" in fields and ("days" in fields or ("start" in fields and "end" in fields)):
-        raise ValueError("Uploaded file looks like a timetable, not a course catalog.")
+        raise ValueError("الملف المرفوع يبدو كجدول دراسي وليس دليل مواد. | Uploaded file looks like a timetable, not a course catalog.")
     required = {"code", "name", "credits"}
     if not required.issubset(fields):
-        raise ValueError(f"Catalog CSV missing required columns: {sorted(required - fields)}")
+        missing = sorted(required - fields)
+        raise ValueError(f"ملف دليل المواد يفتقد أعمدة مطلوبة: {missing}. | Catalog CSV missing required columns: {missing}")
 
     rows: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -78,7 +79,7 @@ def load_catalog_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], list[str]]
             }
         )
     if not rows:
-        raise ValueError("Catalog CSV contains zero valid course rows.")
+        raise ValueError("ملف دليل المواد لا يحتوي على أي مواد صالحة. | Catalog CSV contains zero valid course rows.")
     return rows, warnings
 
 
@@ -87,14 +88,15 @@ def load_timetable_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], bool, li
     text = raw.decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
-        raise ValueError("Timetable CSV has no header row.")
+        raise ValueError("ملف الجدول الدراسي (Timetable CSV) لا يحتوي على صف عناوين. | Timetable CSV has no header row.")
     fields = {f.strip().lower() for f in reader.fieldnames if f}
     # Guard against catalog CSV uploaded into timetable slot
     if "prerequisites" in fields and "days" not in fields and "section" not in fields:
-        raise ValueError("Uploaded file looks like a course catalog, not a timetable.")
+        raise ValueError("الملف المرفوع يبدو كدليل مواد وليس جدولاً دراسياً. | Uploaded file looks like a course catalog, not a timetable.")
     required = {"code", "section"}
     if not required.issubset(fields):
-        raise ValueError(f"Timetable CSV missing required columns: {sorted(required - fields)}")
+        missing = sorted(required - fields)
+        raise ValueError(f"ملف الجدول الدراسي يفتقد أعمدة مطلوبة: {missing}. | Timetable CSV missing required columns: {missing}")
 
     has_seats = "seats" in fields
     rows: list[dict[str, Any]] = []
@@ -148,7 +150,7 @@ def load_timetable_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], bool, li
             }
         )
     if not rows:
-        raise ValueError("Timetable CSV contains zero valid section rows.")
+        raise ValueError("ملف الجدول الدراسي لا يحتوي على أي شعب صالحة. | Timetable CSV contains zero valid section rows.")
     return rows, has_seats, warnings
 
 
@@ -198,7 +200,7 @@ def parse_guide_markdown(raw: bytes) -> list[dict[str, Any]]:
         articles.append(cur)
 
     if not articles:
-        raise ValueError("Registration guide contains no recognizable articles (expected '### المادة N: ...').")
+        raise ValueError("دليل التسجيل لا يحتوي على مواد نظامية قابلة للقراءة (يُتوقع '### المادة N: ...'). | Registration guide contains no recognizable articles (expected '### المادة N: ...').")
     return articles
 
 

@@ -35,15 +35,28 @@ def _section_violates_hard_condition(sec: dict[str, Any], conditions: dict[str, 
     return False
 
 
+_DAY_LABELS_AR = {
+    "Sat": "السبت",
+    "Sun": "الأحد",
+    "Mon": "الإثنين",
+    "Tue": "الثلاثاء",
+    "Wed": "الأربعاء",
+    "Thu": "الخميس",
+    "Fri": "الجمعة",
+}
+
+
 def _score_preferences(
     chosen: list[dict[str, Any]],
     preferences: dict[str, Any],
     course_map: dict[str, dict[str, Any]],
-) -> tuple[int, list[str], list[str]]:
-    """Return (score, satisfied_notes, unsatisfied_notes) deterministically."""
+) -> tuple[int, list[str], list[str], list[str], list[str]]:
+    """Return (score, satisfied_en, unsatisfied_en, satisfied_ar, unsatisfied_ar) deterministically."""
     score = 0
     satisfied: list[str] = []
     unsatisfied: list[str] = []
+    satisfied_ar: list[str] = []
+    unsatisfied_ar: list[str] = []
 
     free_days = set(preferences.get("free_days") or [])
     used_days: set[str] = set()
@@ -52,11 +65,14 @@ def _score_preferences(
             used_days |= parse_days(s.get("days", ""))
 
     for d in sorted(free_days):
+        d_ar = _DAY_LABELS_AR.get(d, d)
         if d not in used_days:
             score += 50
             satisfied.append(f"Free day kept: {d}")
+            satisfied_ar.append(f"تم الحفاظ على يوم {d_ar} فارغاً.")
         else:
             unsatisfied.append(f"Could not keep {d} free without dropping required credits or creating a clash.")
+            unsatisfied_ar.append(f"تعذّر إبقاء يوم {d_ar} فارغاً دون تقليل الساعات المطلوبة أو حدوث تعارض.")
 
     pref_no_before = preferences.get("prefer_start_after_min")
     if pref_no_before is not None:
@@ -64,8 +80,11 @@ def _score_preferences(
         if not early:
             score += 30
             satisfied.append("No early lectures before preferred time.")
+            satisfied_ar.append("لا توجد محاضرات مبكرة قبل الوقت المفضّل.")
         else:
-            unsatisfied.append(f"Early lecture included for {', '.join(s['code'] for s in early)}.")
+            codes_str = ", ".join(s["code"] for s in early)
+            unsatisfied.append(f"Early lecture included for {codes_str}.")
+            unsatisfied_ar.append(f"توجد محاضرة مبكرة للمواد: {codes_str}.")
 
     # Prefer fewer campus days (compact schedule)
     score -= len(used_days) * 3
@@ -76,7 +95,7 @@ def _score_preferences(
             score += 4
         if c.get("difficulty", 2) <= 2:
             score += 1
-    return score, satisfied, unsatisfied
+    return score, satisfied, unsatisfied, satisfied_ar, unsatisfied_ar
 
 
 def generate_schedules(
@@ -211,7 +230,7 @@ def generate_schedules(
         bundles.append((b, b_cr, b_hard))
 
     # Deterministic backtracking search capped cleanly for sub-second latency
-    found_raw: list[tuple[tuple[int, int, int, str], list[dict[str, Any]], list[str], list[str]]] = []
+    found_raw: list[tuple[tuple[int, int, int, str], list[dict[str, Any]], list[str], list[str], list[str], list[str]]] = []
     seen_signatures: set[tuple[str, ...]] = set()
     seen_course_sets: dict[tuple[str, ...], int] = {}
     search_nodes = 0
@@ -253,12 +272,12 @@ def generate_schedules(
                 if sig not in seen_signatures and seen_course_sets.get(cset, 0) < 2:
                     seen_signatures.add(sig)
                     seen_course_sets[cset] = seen_course_sets.get(cset, 0) + 1
-                    pref_score, sat, unsat = _score_preferences(chosen_secs, preferences, course_map)
+                    pref_score, sat, unsat, sat_ar, unsat_ar = _score_preferences(chosen_secs, preferences, course_map)
                     # Penalize falling below target_credits heavily so 15 hits 15 (or max possible like 13!)
                     cr_gap = abs(target_credits - cur_cr)
                     under_12_pen = 1 if (cur_cr < rule_min_credits and target_credits >= rule_min_credits) else 0
                     key = (under_12_pen, cr_gap, -pref_score, "|".join(sig))
-                    found_raw.append((key, list(chosen_secs), sat, unsat))
+                    found_raw.append((key, list(chosen_secs), sat, unsat, sat_ar, unsat_ar))
 
         if idx >= len(bundles) or cur_cr >= target_credits:
             return
@@ -311,7 +330,7 @@ def generate_schedules(
             if len(picked) >= max_results:
                 break
 
-    for rank, (_, secs, sat, unsat) in enumerate(picked, start=1):
+    for rank, (_, secs, sat, unsat, sat_ar, unsat_ar) in enumerate(picked, start=1):
         secs_sorted = sorted(secs, key=lambda s: (s["code"], str(s["section"])))
         total_cr = sum(int(course_map[s["code"]]["credits"]) for s in secs_sorted)
         hard_cnt = sum(1 for s in secs_sorted if int(course_map[s["code"]].get("difficulty") or 2) >= 4)
@@ -325,13 +344,16 @@ def generate_schedules(
         )
         # Flag conditional courses inside this schedule
         cond_notes = []
+        cond_notes_ar = []
         for s in secs_sorted:
             el = elig_by_code.get(s["code"], {})
             if el.get("status") == "conditional":
                 cond_notes.append(f"{s['code']}: " + " ".join(el.get("reasons_en", [])))
+                cond_notes_ar.append(f"{s['code']}: " + " ".join(el.get("reasons_ar", [])))
 
         if total_cr < target_credits:
             unsat = list(unsat) + [f"Achieved {total_cr} of requested {target_credits} credits due to eligibility/time/rule limits."]
+            unsat_ar = list(unsat_ar) + [f"تم تحقيق {total_cr} ساعة من أصل {target_credits} ساعة مطلوبة بسبب شروط المتطلبات أو الوقت أو القواعد."]
 
         if total_cr < rule_min_credits:
             notices_ar.append(f"الحد الأقصى الممكن من الساعات الصالحة هذا الفصل هو {total_cr} ساعة فقط (أقل من الحد الأدنى {rule_min_credits} ساعات وفق المادة 3).")
@@ -347,7 +369,10 @@ def generate_schedules(
                 "is_valid_all_rules": len(violations) == 0,
                 "preferences_satisfied": sat,
                 "preferences_unsatisfied": unsat,
+                "preferences_satisfied_ar": sat_ar,
+                "preferences_unsatisfied_ar": unsat_ar,
                 "conditional_notes": cond_notes,
+                "conditional_notes_ar": cond_notes_ar,
                 "sections": [
                     {
                         "code": s["code"],

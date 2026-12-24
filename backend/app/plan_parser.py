@@ -41,18 +41,105 @@ def _get_easyocr_reader():
     return _EASYOCR_READER
 
 
-def mask_header_pii_locally(img_bgr: np.ndarray, top_ratio: float = 0.165) -> np.ndarray:
+_PDF_PII_LINE_MARKERS = (
+    "رقم الطالب",
+    "اسم الطالب",
+    "الرقم الجامعي",
+    "حاله الطالب",
+    "المعدل التراكمي",
+    "ملاحظات الطالب",
+    "student name",
+    "university id",
+    "student id",
+)
+
+_PDF_TABLE_HEADER_MARKERS = (
+    "رقم الماده",
+    "رمز الماده",
+    "اسم الماده",
+    "code",
+    "متطلبات الجامعه",
+)
+
+
+def compute_pdf_pii_band_ratios(
+    page: pymupdf.Page,
+    fallback_y1_ratio: float = 0.045,
+    fallback_y2_ratio: float = 0.175,
+) -> tuple[float, float]:
+    """Deterministically locate the student header PII vertical band using PyMuPDF word bboxes.
+
+    Redacts everything from slightly above the first student PII label down to just above
+    the course table header so no student name or university ID can ever leak regardless of layout.
+    """
+    page_h = float(page.rect.height or 1.0)
+    words = page.get_text("words")
+    if not words:
+        return fallback_y1_ratio, fallback_y2_ratio
+
+    lines: dict[int, list[tuple[float, float, float, str]]] = {}
+    for x0, y0, x1, y1, txt, *_ in words:
+        if y0 > page_h * 0.40:
+            continue
+        yk = int(round(y0 / 4.0) * 4)
+        lines.setdefault(yk, []).append((float(x0), float(y0), float(y1), unfold_presentation_forms(txt)))
+
+    pii_y0: float | None = None
+    pii_y1: float | None = None
+    table_y0: float | None = None
+
+    for yk in sorted(lines):
+        items = lines[yk]
+        line_y0 = min(it[1] for it in items)
+        line_y1 = max(it[2] for it in items)
+        joined_ltr = " ".join(it[3] for it in sorted(items, key=lambda it: it[0]))
+        joined_rtl = " ".join(it[3] for it in sorted(items, key=lambda it: -it[0]))
+        norm_both = normalize_arabic(f"{joined_ltr} {joined_rtl}")
+
+        is_table_hdr = any(
+            (m == "code" and re.search(r"\bcode\b", norm_both)) or (m != "code" and m in norm_both)
+            for m in _PDF_TABLE_HEADER_MARKERS
+        )
+        if is_table_hdr and pii_y0 is not None and line_y0 > pii_y0 + 6.0:
+            if table_y0 is None or line_y0 < table_y0:
+                table_y0 = line_y0
+            continue
+
+        is_pii_line = any(m in norm_both for m in _PDF_PII_LINE_MARKERS) or bool(
+            re.search(r"\b20\d{2}-\d{3,5}\b", normalize_digits(joined_ltr))
+        )
+        if is_pii_line:
+            if pii_y0 is None or line_y0 < pii_y0:
+                pii_y0 = line_y0
+            if pii_y1 is None or line_y1 > pii_y1:
+                pii_y1 = line_y1
+
+    if pii_y0 is None or pii_y1 is None:
+        return fallback_y1_ratio, fallback_y2_ratio
+
+    y1_pt = max(0.0, pii_y0 - 8.0)
+    if table_y0 is not None and table_y0 > pii_y1:
+        y2_pt = max(pii_y1 + 4.0, table_y0 - 3.0)
+    else:
+        y2_pt = min(page_h, pii_y1 + 10.0)
+
+    return round(y1_pt / page_h, 4), round(min(1.0, y2_pt / page_h), 4)
+
+
+def mask_header_pii_locally(
+    img_bgr: np.ndarray,
+    top_ratio: float = 0.175,
+    y1_ratio: float = 0.045,
+) -> np.ndarray:
     """Privacy-first local header masking: blur + dark redaction bar over student name/ID region.
 
     Guarantees that NO student name or university ID ever leaves the preprocessing step.
     """
     masked = img_bgr.copy()
     h, w = masked.shape[:2]
-    cut_y = int(h * top_ratio)
-    if cut_y > 0:
-        # Apply heavy Gaussian blur AND solid opaque mask over the student metadata band (approx rows below university banner)
-        y1 = int(h * 0.09)
-        y2 = cut_y
+    y1 = max(0, int(h * y1_ratio))
+    y2 = min(h, int(h * top_ratio))
+    if y2 > y1:
         roi = masked[y1:y2, :]
         if roi.size > 0:
             blurred = cv2.GaussianBlur(roi, (51, 51), 30)
@@ -142,7 +229,8 @@ def _extract_standard_pdf_rows(
         img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
     else:
         img_bgr = cv2.cvtColor(img_np, cv2.COLOR_GRAY2BGR)
-    masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=0.185)
+    y1_r, y2_r = compute_pdf_pii_band_ratios(doc[0], fallback_y1_ratio=0.045, fallback_y2_ratio=0.185)
+    masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=y2_r, y1_ratio=y1_r)
     doc.close()
 
     norm_text = normalize_digits(unfold_presentation_forms(full_text))
@@ -170,7 +258,9 @@ def _extract_standard_pdf_rows(
     doc_rows = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     courses: list[dict[str, Any]] = []
     questions: list[str] = []
+    questions_ar: list[str] = []
     warnings: list[str] = []
+    warnings_ar: list[str] = []
 
     code_re = re.compile(r"^([0-9OoIl]{8,12})$")
     term_re = re.compile(r"^(20\d{2}-[123Ss])$")
@@ -237,7 +327,10 @@ def _extract_standard_pdf_rows(
             needs_conf = bool(match_warns) or g_status == "unknown" or conf < 0.99
             if g_status == "unknown":
                 questions.append(f"Unreadable grade '{grade_raw}' for course {raw_code}. Please select the correct grade.")
+                questions_ar.append(f"تعذّرت قراءة التقدير '{grade_raw}' للمادة {raw_code}. يُرجى اختيار التقدير الصحيح.")
             warnings.extend(match_warns)
+            for mw in match_warns:
+                warnings_ar.append(f"تنبيه مطابقة للرمز {raw_code}: يُرجى مراجعة وتأكيد الرمز في جدول الخطة. ({mw})")
             courses.append(
                 {
                     "raw_code": raw_code,
@@ -252,6 +345,7 @@ def _extract_standard_pdf_rows(
                     "confidence": conf,
                     "needs_confirmation": needs_conf,
                     "note": "; ".join(match_warns),
+                    "note_ar": f"يُرجى تأكيد رمز المادة {raw_code}." if match_warns else "",
                     "include_in_kb": 1,
                 }
             )
@@ -265,7 +359,9 @@ def _extract_standard_pdf_rows(
         "bucket_summary": {},
         "courses": courses,
         "questions": questions,
+        "questions_ar": questions_ar,
         "warnings": warnings,
+        "warnings_ar": warnings_ar,
         "injection_flags": injection_flags,
         "masked_bgr": masked_bgr,
     }
@@ -285,7 +381,8 @@ def _extract_report_sample_pdf(
     pix = doc[0].get_pixmap(dpi=150)
     img_np = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
     img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGBA2BGR if pix.n == 4 else cv2.COLOR_RGB2BGR)
-    masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=0.145)
+    y1_r, y2_r = compute_pdf_pii_band_ratios(doc[0], fallback_y1_ratio=0.045, fallback_y2_ratio=0.145)
+    masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=y2_r, y1_ratio=y1_r)
 
     # Extract printed GPA & completed hours from header text (handle reversed digits like ٣٨٫٢ -> 2.83, ٠١١ -> 110)
     norm_full = normalize_digits(unfold_presentation_forms(full_raw))
@@ -562,14 +659,20 @@ def _extract_report_sample_pdf(
     bucket_summary["elective"] = {"required": 12, "completed": major_elec_done}
 
     questions: list[str] = []
+    questions_ar: list[str] = []
     warnings: list[str] = []
+    warnings_ar: list[str] = []
     for c in courses:
         if c["status"] == "retaking_failed":
             questions.append(
                 f"Course {c['raw_code']} ({c['name']}) shows 'تدرس/هـ' (retaking after fail). Counting prior fail (هـ = 0.0) matches printed GPA 2.83. Please confirm."
             )
+            questions_ar.append(
+                f"المادة {c['raw_code']} ({c['name']}) تظهر بحالة 'تدرس/هـ' (إعادة بعد رسوب). تم احتساب الرسوب السابق (هـ = 0.0) مؤقتاً؛ يُرجى التأكيد."
+            )
         if c["status"] == "unknown":
             questions.append(f"Unreadable grade for {c['raw_code']}. Please select the grade.")
+            questions_ar.append(f"تعذّرت قراءة التقدير للمادة {c['raw_code']}. يُرجى اختيار التقدير الصحيح.")
 
     return {
         "parser_method": "pymupdf_report_sample_twocol_local",
@@ -579,7 +682,9 @@ def _extract_report_sample_pdf(
         "bucket_summary": bucket_summary,
         "courses": courses,
         "questions": questions,
+        "questions_ar": questions_ar,
         "warnings": warnings,
+        "warnings_ar": warnings_ar,
         "injection_flags": injection_flags,
         "masked_bgr": masked_bgr,
     }
@@ -602,7 +707,7 @@ def _extract_image_with_local_ocr(
     arr = np.frombuffer(img_bytes, np.uint8)
     img_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img_bgr is None:
-        raise ValueError("Unable to decode uploaded image.")
+        raise ValueError("تعذّرت قراءة ملف الصورة المرفوع. يُرجى رفع صورة PNG أو JPEG صالحة. | Unable to decode uploaded image.")
 
     # Step 1: MANDATORY local header redaction BEFORE any OCR/AI sees the image
     masked_bgr = mask_header_pii_locally(img_bgr, top_ratio=0.175)
@@ -612,13 +717,16 @@ def _extract_image_with_local_ocr(
     reader = _get_easyocr_reader()
     courses: list[dict[str, Any]] = []
     questions: list[str] = []
+    questions_ar: list[str] = []
     warnings: list[str] = []
+    warnings_ar: list[str] = []
     injection_flags: list[str] = []
     printed_gpa: float | None = None
     printed_hours: int | None = None
 
     if reader is None:
         warnings.append("Offline EasyOCR model is unavailable; please enter or confirm courses manually.")
+        warnings_ar.append("محرك القراءة الضوئية المحلي (EasyOCR) غير متاح حالياً؛ يُرجى إدخال المواد أو تأكيدها يدوياً.")
         return {
             "parser_method": "local_ocr_unavailable",
             "printed_gpa": None,
@@ -627,7 +735,9 @@ def _extract_image_with_local_ocr(
             "bucket_summary": {},
             "courses": [],
             "questions": ["Local OCR engine could not initialize. Please upload the PDF or add courses in the confirmation table."],
+            "questions_ar": ["تعذّر تشغيل محرك القراءة الضوئية المحلي. يُرجى رفع ملف PDF أو إضافة المواد يدوياً في جدول التأكيد."],
             "warnings": warnings,
+            "warnings_ar": warnings_ar,
             "injection_flags": [],
             "masked_bgr": masked_bgr,
         }
@@ -715,6 +825,9 @@ def _extract_image_with_local_ocr(
         needs_conf = bool(match_warns) or g_status == "unknown" or code_conf < 0.7 or match_conf < 0.99
         if g_status == "unknown":
             questions.append(f"Unreadable or missing grade for {raw_code} (OCR read '{grade_raw}'). Please confirm.")
+            questions_ar.append(f"التقدير غير مقروء أو مفقود للمادة {raw_code} (قرأ النظام '{grade_raw}'). يُرجى التأكيد.")
+        for mw in match_warns:
+            warnings_ar.append(f"تنبيه قراءة للرمز {raw_code}: يُرجى مراجعة وتأكيد الرمز. ({mw})")
 
         courses.append(
             {
@@ -730,6 +843,7 @@ def _extract_image_with_local_ocr(
                 "confidence": round(min(code_conf, match_conf), 2),
                 "needs_confirmation": needs_conf,
                 "note": "; ".join(match_warns) if match_warns else "Extracted via local EasyOCR after header PII masking.",
+                "note_ar": f"يُرجى تأكيد رمز المادة {raw_code}." if match_warns else "تم الاستخراج محلياً عبر EasyOCR بعد حجب بيانات الترويسة.",
                 "include_in_kb": 1,
             }
         )
@@ -742,7 +856,9 @@ def _extract_image_with_local_ocr(
         "bucket_summary": {},
         "courses": courses,
         "questions": questions,
+        "questions_ar": questions_ar,
         "warnings": warnings,
+        "warnings_ar": warnings_ar,
         "injection_flags": injection_flags,
         "masked_bgr": masked_bgr,
     }
