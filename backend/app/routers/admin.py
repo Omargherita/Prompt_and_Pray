@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -9,13 +10,22 @@ from pydantic import BaseModel
 
 from ..config import settings
 from ..data_loader import (
+    BUNDLED_HU_GUIDE_PATH,
+    load_bundled_hu_guide_articles,
     load_catalog_csv_bytes,
     load_timetable_csv_bytes,
-    parse_guide_markdown,
     replace_dataset_courses,
     replace_dataset_sections,
 )
-from ..db import db_session, log_audit, utc_now
+from ..db import (
+    ALLOWED_AI_MODES,
+    ALLOWED_CLI_BINARIES,
+    db_session,
+    get_ai_settings,
+    log_audit,
+    save_ai_settings,
+    utc_now,
+)
 from ..rag import index_guide_articles
 from ..security import require_admin, safe_sha256
 from ..validator import validate_upload
@@ -24,10 +34,23 @@ from .errors import bilingual_detail, enrich_validation_error, raise_bilingual_e
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
+def _detect_cli_binaries() -> dict[str, bool]:
+    return {name: bool(shutil.which(name)) for name in ("codex", "gemini", "claude")}
+
+
 class CreateDatasetRequest(BaseModel):
     label_en: str
     label_ar: str = ""
-    term: str = "2026-2"
+    term: str = ""
+
+
+class UpdateAiConfigRequest(BaseModel):
+    mode: str = "local_binary"
+    cli_binary: str = "codex"
+    model: str = ""
+    base_url: str = ""
+    api_key: str | None = None
+    clear_api_key: bool = False
 
 
 @router.get("/datasets")
@@ -65,12 +88,22 @@ def create_dataset(body: CreateDatasetRequest, admin: dict = Depends(require_adm
             slug = f"{base_slug}-{i}"
         cur = conn.execute(
             """
-            INSERT INTO datasets (slug, label_en, label_ar, term, is_default, is_active, has_seats, created_by, created_at)
-            VALUES (?, ?, ?, ?, 0, 1, 0, ?, ?)
+            INSERT INTO datasets (slug, label_en, label_ar, term, is_default, is_active, has_seats, guide_filename, created_by, created_at)
+            VALUES (?, ?, ?, ?, 0, 1, 0, ?, ?, ?)
             """,
-            (slug, body.label_en.strip(), (body.label_ar or body.label_en).strip(), body.term.strip(), admin["id"], utc_now()),
+            (
+                slug,
+                label_en,
+                (body.label_ar or label_en).strip(),
+                body.term.strip(),
+                BUNDLED_HU_GUIDE_PATH.name,
+                admin["id"],
+                utc_now(),
+            ),
         )
         ds_id = int(cur.lastrowid)
+        # Automatically index the bundled official Hashemite University registration guide
+        index_guide_articles(conn, ds_id, load_bundled_hu_guide_articles())
         log_audit(conn, actor_id=admin["id"], actor_role="admin", action="create_dataset", resource_type="dataset", resource_id=str(ds_id))
     return {"id": ds_id, "slug": slug}
 
@@ -99,12 +132,21 @@ async def upload_global_kb_file(
     file: UploadFile = File(...),
     admin: dict = Depends(require_admin),
 ):
-    """Admin Global Knowledge Base upload (catalog | timetable | guide) with 2-stage validation."""
-    if slot not in {"catalog", "timetable", "guide"}:
+    """Admin Global Knowledge Base upload (catalog | timetable) with 2-stage validation.
+    The official Hashemite University registration guide is bundled server-side.
+    """
+    if slot == "guide":
         raise_bilingual_error(
             400,
-            "Invalid upload slot. Choose 'catalog', 'timetable', or 'guide'.",
-            "نوع الملف غير صالح. يرجى اختيار دليل المواد (catalog) أو الجدول الدراسي (timetable) أو دليل التسجيل (guide).",
+            "The Hashemite University registration guide is bundled server-side and does not need to be uploaded.",
+            "دليل التسجيل للجامعة الهاشمية مدمج تلقائياً في النظام ولا يحتاج إلى رفع يدوي.",
+            code="guide_bundled_server_side",
+        )
+    if slot not in {"catalog", "timetable"}:
+        raise_bilingual_error(
+            400,
+            "Invalid upload slot. Choose 'catalog' or 'timetable'.",
+            "نوع الملف غير صالح. يرجى اختيار دليل المواد (catalog) أو الجدول الدراسي (timetable).",
             code="invalid_upload_slot",
         )
 
@@ -145,11 +187,6 @@ async def upload_global_kb_file(
                 replace_dataset_sections(conn, dataset_id, rows, has_seats)
                 conn.execute("UPDATE datasets SET timetable_filename = ? WHERE id = ?", (filename, dataset_id))
                 count = len(rows)
-            elif slot == "guide":
-                articles = parse_guide_markdown(raw)
-                index_guide_articles(conn, dataset_id, articles)
-                conn.execute("UPDATE datasets SET guide_filename = ? WHERE id = ?", (filename, dataset_id))
-                count = len(articles)
         except ValueError as exc:
             log_audit(
                 conn, actor_id=admin["id"], actor_role="admin",
@@ -185,6 +222,66 @@ async def upload_global_kb_file(
         "has_seats": has_seats,
         "warnings": warnings,
         "validation": validation,
+    }
+
+
+@router.get("/ai-config")
+def get_admin_ai_config(admin: dict = Depends(require_admin)):
+    """Return active AI provider/CLI agent configuration (never returns plaintext API key)."""
+    with db_session() as conn:
+        cfg = get_ai_settings(conn, include_secret=False)
+    return {
+        **cfg,
+        "detected_cli_binaries": _detect_cli_binaries(),
+    }
+
+
+@router.put("/ai-config")
+def update_admin_ai_config(body: UpdateAiConfigRequest, admin: dict = Depends(require_admin)):
+    """Update AI provider/CLI agent configuration with Fernet-encrypted key retention."""
+    mode_clean = (body.mode or "local_binary").strip().lower()
+    if mode_clean not in ALLOWED_AI_MODES:
+        raise_bilingual_error(
+            400,
+            f"Unsupported AI mode '{mode_clean}'. Allowed modes: local_binary, cli_agent, gemini, claude, codex.",
+            f"وضع الذكاء الاصطناعي '{mode_clean}' غير مدعوم. الأوضاع المتاحة: local_binary، cli_agent، gemini، claude، codex.",
+            code="invalid_ai_mode",
+        )
+    cli_clean = (body.cli_binary or "codex").strip().lower()
+    if cli_clean not in ALLOWED_CLI_BINARIES:
+        raise_bilingual_error(
+            400,
+            f"Unsupported CLI agent '{cli_clean}'. Allowed agents: codex, gemini, claude.",
+            f"أداة السطر البرمجي '{cli_clean}' غير مدعومة. الأدوات المتاحة: codex، gemini، claude.",
+            code="invalid_cli_binary",
+        )
+    with db_session() as conn:
+        updated = save_ai_settings(
+            conn,
+            mode=mode_clean,
+            cli_binary=cli_clean,
+            model=body.model,
+            base_url=body.base_url,
+            api_key=body.api_key,
+            clear_api_key=body.clear_api_key,
+        )
+        log_audit(
+            conn,
+            actor_id=admin["id"],
+            actor_role="admin",
+            action="update_ai_config",
+            resource_type="ai_settings",
+            resource_id="1",
+            detail={
+                "mode": updated["mode"],
+                "cli_binary": updated["cli_binary"],
+                "model": updated["model"],
+                "has_api_key": updated["has_api_key"],
+            },
+        )
+    return {
+        **updated,
+        "detected_cli_binaries": _detect_cli_binaries(),
     }
 
 
