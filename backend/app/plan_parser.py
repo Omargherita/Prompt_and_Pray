@@ -550,9 +550,10 @@ def _extract_report_sample_pdf(
             dedup[k] = c
     courses = list(dedup.values())
 
-    # Check if university_elective bucket is fulfilled (Edge case #8)
+    # Keep the report’s target (e.g. 15 for BIT 2026), but count actual passes.
     uni_elec_done = sum(c["credits"] for c in courses if c["bucket"] == "university_elective" and c["status"] == "passed")
-    bucket_summary["university_elective"] = {"required": 9, "completed": uni_elec_done}
+    university = bucket_summary.setdefault("university_elective", {"required": 9})
+    university["completed"] = uni_elec_done
     major_elec_done = sum(c["credits"] for c in courses if c["bucket"] == "elective" and c["status"] == "passed")
     bucket_summary["elective"] = {"required": 12, "completed": major_elec_done}
 

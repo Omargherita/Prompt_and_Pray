@@ -176,7 +176,8 @@ def compute_academic_standing(
     gpa_credits = 0
     gpa_points = 0.0
     passed_plan_hours = 0
-    passed_grades: dict[str, str] = {}
+    # Cleared placement requirements satisfy R1/R2 without adding graded credits.
+    passed_grades: dict[str, str] = dict.fromkeys(remedial_99_counted, "P")
     failed_codes: set[str] = set()
     withdrawn_codes: set[str] = set()
     incomplete_codes: set[str] = set()
