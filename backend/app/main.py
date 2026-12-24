@@ -88,16 +88,17 @@ def health():
 def owasp_status():
     return {
         "standard": "OWASP Top 10:2025",
+        "scope": "Static control inventory. See ARCHITECTURE.md for validation and deployment limits.",
         "controls": [
-            {"code": "A01", "name": "Broken Access Control", "status": "enforced", "detail": "Server-side RBAC + student ownership 403 + advisor upload 403"},
-            {"code": "A02", "name": "Security Misconfiguration", "status": "enforced", "detail": "CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, strict CORS, no stack traces"},
-            {"code": "A03", "name": "Software Supply Chain Failures", "status": "enforced", "detail": "Lockfile present (package-lock.json), zero untrusted remote scripts"},
-            {"code": "A04", "name": "Cryptographic Failures", "status": "enforced", "detail": "scrypt password hashing + Fernet encryption at rest for sensitive values/keys"},
-            {"code": "A05", "name": "Injection", "status": "enforced", "detail": "Parameterized SQL + no shell=True + prompt-injection isolation as data"},
-            {"code": "A06", "name": "Insecure Design", "status": "enforced", "detail": "Deterministic-first math/rules + 2-stage uploads + PII stripping + consent OFF default"},
-            {"code": "A07", "name": "Authentication Failures", "status": "enforced", "detail": "HttpOnly SameSite JWT + login brute-force rate limit (429) + logout jti revocation"},
-            {"code": "A08", "name": "Software or Data Integrity Failures", "status": "enforced", "detail": "SHA-256 upload hashing + Anti-Tampering GPA Verifier (>0.01 / >=1hr alert)"},
-            {"code": "A09", "name": "Security Logging and Alerting Failures", "status": "enforced", "detail": "Redacted audit_logs & outbound_ai_logs with zero PII/API keys"},
-            {"code": "A10", "name": "Mishandling of Exceptional Conditions", "status": "enforced", "detail": "Global fail-safe handler + graceful OCR/file/RAG fallbacks"},
+            {"code": "A01", "name": "Broken Access Control", "status": "implemented", "detail": "Server-side RBAC + student ownership 403 + advisor upload 403"},
+            {"code": "A02", "name": "Security Misconfiguration", "status": "implemented", "detail": "CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, configured CORS allowlist"},
+            {"code": "A03", "name": "Software Supply Chain Failures", "status": "implemented", "detail": "Frontend lockfile present. Python requirements specify lower bounds."},
+            {"code": "A04", "name": "Cryptographic Failures", "status": "implemented", "detail": "scrypt password hashing. Fernet helper available. SQLite and uploads require host protection."},
+            {"code": "A05", "name": "Injection", "status": "implemented", "detail": "Parameterized SQL + no shell=True + prompt-injection isolation as data"},
+            {"code": "A06", "name": "Insecure Design", "status": "implemented", "detail": "Deterministic-first math/rules + 2-stage uploads + PII stripping + consent OFF default"},
+            {"code": "A07", "name": "Authentication Failures", "status": "implemented", "detail": "HttpOnly SameSite JWT + login brute-force rate limit (429) + logout jti revocation"},
+            {"code": "A08", "name": "Software or Data Integrity Failures", "status": "implemented", "detail": "SHA-256 upload hashing + Anti-Tampering GPA Verifier (>0.01 / >=1hr alert)"},
+            {"code": "A09", "name": "Security Logging and Alerting Failures", "status": "implemented", "detail": "Audit events and filtered AI previews. Protect logs as sensitive data."},
+            {"code": "A10", "name": "Mishandling of Exceptional Conditions", "status": "implemented", "detail": "Generic HTTP 500 response and local parsing fallbacks"},
         ],
     }
