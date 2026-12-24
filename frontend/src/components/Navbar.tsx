@@ -24,7 +24,7 @@ export function Navbar({ user }: { user: User | null }) {
             <path fill="currentColor" d="M3 3h46v29q0 12-23 22Q3 44 3 32Z" />
             <g stroke="white" fill="none" strokeWidth="3">
               <path d="M13 35V14m11 0v21M13 25h11m6-11v16q0 9 10 1V14" />
-              <path stroke="#ffd493" d="M11 9h31" />
+              <path stroke="var(--accent-light)" d="M11 9h31" />
             </g>
           </svg>
           <div>
@@ -37,7 +37,7 @@ export function Navbar({ user }: { user: User | null }) {
         <div className="actions">
           {user && <bdi className="identity">{user.full_name}</bdi>}
           <button className="plain" onClick={toggleLang}>
-            <Languages />
+            <Languages aria-hidden="true" />
             {lang === "ar" ? "English" : "عربي"}
           </button>
           {user && (

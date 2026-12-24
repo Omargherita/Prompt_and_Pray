@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleCheck, Clock3, Layers } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import React, { useEffect, useState } from "react";
 
@@ -41,7 +42,16 @@ export default function StudentPage() {
   const [eligFilter, setEligFilter] = useState<string>("all");
 
   const [customPrompt, setCustomPrompt] = useState<string | null>(null);
-  const [optCredits, setOptCredits] = useState("15");
+  const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
+  const dataset = datasets.find((d) => d.id === confirmedPlan?.dataset_id);
+  const summer = dataset?.semester_type === "summer";
+  const creditOptions = summer ? [3, 6, 9] : [9, 12, 15, 18];
+  const [requestedCredits, setOptCredits] = useState("");
+  const optCredits = creditOptions.includes(Number(requestedCredits))
+    ? requestedCredits
+    : summer
+      ? "9"
+      : "15";
   const [optNo8, setOptNo8] = useState(true);
   const [optThuFree, setOptThuFree] = useState(true);
   const parts = [
@@ -124,7 +134,6 @@ export default function StudentPage() {
     };
   }, [tab, chatBusy, user]);
 
-  const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
   const refreshAll = async () => {
     const [dsRes, pRes] = await Promise.all([
       apiFetch<{ datasets: Dataset[] }>("/api/student/datasets"),
@@ -314,7 +323,7 @@ export default function StudentPage() {
   if (!user) return <p role="status">{error || "…"}</p>;
 
   const st = confirmedPlan?.standing_detail;
-  const dataset = datasets.find((d) => d.id === confirmedPlan?.dataset_id);
+
   const pendingDataset = datasets.find((d) => d.id === pendingPlan?.dataset_id);
   const activeChat = chatSessions?.find(
     (s) => s.status === "waiting" || s.status === "active",
@@ -421,22 +430,46 @@ export default function StudentPage() {
             cmp?.computed_gpa.toFixed(2) ?? "—",
             st.completed_hours,
             st.in_progress_hours,
-            st.max_credits,
+            summer ? 9 : st.max_credits,
           ].map((n, i) => (
             <div key={i}>
-              <small>
-                {
-                  [
-                    t("gpa"),
-                    t("completedHours"),
-                    t("inProgressHours"),
-                    t("maxCredits"),
-                  ][i]
-                }
-              </small>
-              <strong>
-                <Bidi>{n}</Bidi>
-              </strong>
+              <div>
+                <small>
+                  {
+                    [
+                      t("gpa"),
+                      t("completedHours"),
+                      t("inProgressHours"),
+                      t("maxCredits"),
+                    ][i]
+                  }
+                </small>
+                <strong>
+                  <Bidi>{n}</Bidi>
+                </strong>
+              </div>
+              {i === 0 ? (
+                <svg
+                  className="gpa-ring"
+                  viewBox="0 0 40 40"
+                  aria-hidden="true"
+                >
+                  <circle cx="20" cy="20" r="17" />
+                  <circle
+                    cx="20"
+                    cy="20"
+                    r="17"
+                    pathLength="100"
+                    strokeDasharray={`${(cmp?.computed_gpa ?? 0) * 25} 100`}
+                  />
+                </svg>
+              ) : i === 1 ? (
+                <CircleCheck />
+              ) : i === 2 ? (
+                <Clock3 />
+              ) : (
+                <Layers />
+              )}
             </div>
           ))}
         </div>
@@ -454,7 +487,7 @@ export default function StudentPage() {
       {tab === "plan" && (
         <>
           {!pendingPlan && (
-            <article className="stack">
+            <article className="stack upload-card">
               <h2>{t("uploadPlan")}</h2>
               <label>
                 <Bidi>PDF · PNG · JPG</Bidi>
@@ -555,7 +588,7 @@ export default function StudentPage() {
             </article>
           )}
           {confirmedPlan && (
-            <article className="stack">
+            <article className="stack record-card">
               <div className="row">
                 <h2>
                   <bdi>{confirmedPlan.original_filename}</bdi>
@@ -703,7 +736,7 @@ export default function StudentPage() {
             <p>{ar ? "لا توجد مواد مطابقة" : "No matching courses"}</p>
           )}
           {filtered.map((c) => (
-            <article key={c.code}>
+            <article className="course-card" key={c.code}>
               <details>
                 <summary>
                   <Bidi>{c.code}</Bidi> <bdi>{c.name}</bdi> · {c.credits}{" "}
@@ -759,7 +792,7 @@ export default function StudentPage() {
                       setCustomPrompt(null);
                     }}
                   >
-                    {[9, 12, 15, 18, 19, 20, 21].map((n) => (
+                    {creditOptions.map((n) => (
                       <option key={n}>{n}</option>
                     ))}
                   </select>
@@ -800,7 +833,7 @@ export default function StudentPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setOptCredits("12");
+                    setOptCredits(summer ? "6" : "12");
                     setCustomPrompt(null);
                   }}
                 >

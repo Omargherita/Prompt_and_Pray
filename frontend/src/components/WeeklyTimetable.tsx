@@ -76,7 +76,7 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
     <section className="stack">
       <div className="row">
         <h3>{ar ? "الجدول الأسبوعي" : "Weekly timetable"}</h3>
-        <div className="actions">
+        <div className="segments days">
           <button aria-pressed={!filter} onClick={() => setFilter("")}>
             {ar ? "الأسبوع" : "Week"}
           </button>

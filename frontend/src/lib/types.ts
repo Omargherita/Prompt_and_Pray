@@ -18,6 +18,7 @@ export interface Dataset {
   label_en: string;
   label_ar: string;
   term: string;
+  semester_type?: "first" | "second" | "summer";
   is_default: number;
   has_seats: number;
   catalog_filename?: string;
