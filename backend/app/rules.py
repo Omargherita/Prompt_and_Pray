@@ -60,13 +60,16 @@ def split_codes(raw: str | None) -> list[str]:
     return [tok.strip() for tok in re.split(r"[|;,/\s]+", raw.strip()) if tok.strip()]
 
 
+DEFAULT_GRADING_SCALE = "jordan_4_0"
+
+
 def compute_academic_standing(
     plan_courses: list[dict[str, Any]],
-    grading_scale: str = "northfield_4_0",
+    grading_scale: str = DEFAULT_GRADING_SCALE,
 ) -> dict[str, Any]:
     """Deterministically compute GPA, completed hours, and probation status per Art. 5, 12, 13, 14, 15.
 
-    - Supports 'northfield_4_0' (Art. 15, default) and 'jordan_4_0' (quarter-step table).
+    - Defaults to 'jordan_4_0' (official HU / Jordanian quarter-step 4.0 scale); also supports 'northfield_4_0' (Art. 15).
     - Remedial/'99' courses are ALWAYS excluded from GPA calculation (hours tracked separately).
     - Art. 12: Repeated courses use only the latest graded attempt in GPA and count credits once.
     - Art. 13/14: W and I do not count in GPA or completed hours.
@@ -287,7 +290,7 @@ def verify_gpa_anti_tampering(
     plan_courses: list[dict[str, Any]],
     printed_gpa: float | None,
     printed_hours: int | None,
-    grading_scale: str = "northfield_4_0",
+    grading_scale: str = DEFAULT_GRADING_SCALE,
     gpa_tolerance: float = 0.01,
     hours_tolerance: int = 0,
 ) -> dict[str, Any]:

@@ -70,35 +70,35 @@ def _make_noisy_study_plan_png() -> tuple[bytes, np.ndarray]:
 def test_gpa_verifier_tolerance_boundaries_and_hours_mismatch():
     from app.rules import verify_gpa_anti_tampering
 
-    # 3cr A (4.0) + 3cr B (3.0) = 3.50 GPA, 6 completed hours
+    # 3cr A (4.0) + 3cr B (3.0) = 3.50 Northfield GPA (3.38 Jordan default), 6 completed hours
     courses = [
         {"raw_code": "1910011100", "catalog_code": "1910011100", "name": "Intro", "credits": 3, "grade": "A", "status": "passed", "term": "2024-1", "bucket": "required"},
         {"raw_code": "1910011110", "catalog_code": "1910011110", "name": "OOP 1", "credits": 3, "grade": "B", "status": "passed", "term": "2024-2", "bucket": "required"},
     ]
 
     # Exact within tolerance (delta == 0.01) -> verified
-    ok_edge = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.51, printed_hours=6)
+    ok_edge = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.51, printed_hours=6, grading_scale="northfield_4_0")
     assert ok_edge["status"] == "verified"
     assert ok_edge["trust_printed_values"] is True
     assert ok_edge["gpa_mismatch"] is False
     assert ok_edge["hours_mismatch"] is False
 
     # Delta > 0.01 (0.011) -> suspected tampering / OCR error
-    bad_gpa = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.511, printed_hours=6)
+    bad_gpa = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.511, printed_hours=6, grading_scale="northfield_4_0")
     assert bad_gpa["status"] == "suspected_tampering_or_ocr_error"
     assert bad_gpa["trust_printed_values"] is False
     assert bad_gpa["gpa_mismatch"] is True
     assert bad_gpa["hours_mismatch"] is False
 
     # Exact GPA, hours off by >= 1 hr (+1 and -1) -> suspected tampering / OCR error
-    bad_hrs_plus = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.50, printed_hours=7)
+    bad_hrs_plus = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.50, printed_hours=7, grading_scale="northfield_4_0")
     assert bad_hrs_plus["status"] == "suspected_tampering_or_ocr_error"
     assert bad_hrs_plus["trust_printed_values"] is False
     assert bad_hrs_plus["gpa_mismatch"] is False
     assert bad_hrs_plus["hours_mismatch"] is True
     assert bad_hrs_plus["comparison"]["hours_delta"] == -1
 
-    bad_hrs_minus = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.50, printed_hours=5)
+    bad_hrs_minus = verify_gpa_anti_tampering(plan_courses=courses, printed_gpa=3.50, printed_hours=5, grading_scale="northfield_4_0")
     assert bad_hrs_minus["status"] == "suspected_tampering_or_ocr_error"
     assert bad_hrs_minus["hours_mismatch"] is True
     assert bad_hrs_minus["comparison"]["hours_delta"] == 1

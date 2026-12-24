@@ -89,7 +89,7 @@ def test_policy_7_english_transfer_grade_tokens_T_and_TR():
         {"raw_code": "CS101", "catalog_code": "CS101", "name": "Intro", "credits": 3, "grade": "P", "status": "passed", "term": "2024-1"},
         {"raw_code": "CS102", "catalog_code": "CS102", "name": "OOP", "credits": 3, "grade": "A", "status": "passed", "term": "2024-1"},
     ])
-    # P (from T/TR) counts toward passed hours (6) but NOT GPA (only CS102 = 4.0)
+    # P (from T/TR) counts toward passed hours (6) but NOT GPA (only CS102 = 3.75 under default jordan_4_0)
     assert st["passed_plan_hours"] == 6
     assert st["gpa_credits"] == 3
-    assert st["gpa"] == 4.0
+    assert st["gpa"] == 3.75

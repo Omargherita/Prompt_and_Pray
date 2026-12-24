@@ -53,7 +53,9 @@ def test_s1001_benchmark_gpa_and_hours(test_client):
     r = test_client.get("/api/student/plans", headers=hdr)
     assert r.status_code == 200
     plan = r.json()["plans"][0]
-    assert plan["computed_gpa"] == pytest.approx(2.87, abs=0.01)
+    assert plan["computed_gpa"] == pytest.approx(2.90, abs=0.01)  # default jordan_4_0
+    v_nf = test_client.get(f"/api/student/plans/{plan['id']}/verify-gpa?scale=northfield_4_0", headers=hdr).json()
+    assert v_nf["comparison"]["computed_gpa"] == pytest.approx(2.87, abs=0.01)
     assert plan["computed_completed_hours"] == 50
     assert plan["standing_detail"]["on_probation"] is False
 
@@ -61,7 +63,9 @@ def test_s1001_benchmark_gpa_and_hours(test_client):
 def test_s1002_benchmark_gpa_and_hours(test_client):
     hdr = _login(test_client, "laith@northfield.edu", "Student123!")
     plan = test_client.get("/api/student/plans", headers=hdr).json()["plans"][0]
-    assert plan["computed_gpa"] == pytest.approx(3.45, abs=0.01)
+    assert plan["computed_gpa"] == pytest.approx(3.33, abs=0.01)  # default jordan_4_0
+    v_nf = test_client.get(f"/api/student/plans/{plan['id']}/verify-gpa?scale=northfield_4_0", headers=hdr).json()
+    assert v_nf["comparison"]["computed_gpa"] == pytest.approx(3.45, abs=0.01)
     assert plan["computed_completed_hours"] == 79
     assert plan["standing_detail"]["max_credits_with_advisor"] == 21
 
@@ -69,7 +73,9 @@ def test_s1002_benchmark_gpa_and_hours(test_client):
 def test_s1003_benchmark_probation(test_client):
     hdr = _login(test_client, "jude@northfield.edu", "Student123!")
     plan = test_client.get("/api/student/plans", headers=hdr).json()["plans"][0]
-    assert plan["computed_gpa"] == pytest.approx(1.45, abs=0.01)
+    assert plan["computed_gpa"] == pytest.approx(1.66, abs=0.01)  # default jordan_4_0
+    v_nf = test_client.get(f"/api/student/plans/{plan['id']}/verify-gpa?scale=northfield_4_0", headers=hdr).json()
+    assert v_nf["comparison"]["computed_gpa"] == pytest.approx(1.45, abs=0.01)
     assert plan["computed_completed_hours"] == 29
     assert plan["standing_detail"]["on_probation"] is True
     assert plan["standing_detail"]["max_credits"] == 12
@@ -79,7 +85,9 @@ def test_s1003_benchmark_probation(test_client):
 def test_report_sample_benchmark_twocol_arabic_digits(test_client):
     hdr = _login(test_client, "reem@northfield.edu", "Student123!")
     plan = test_client.get("/api/student/plans", headers=hdr).json()["plans"][0]
-    assert plan["computed_gpa"] == pytest.approx(2.83, abs=0.01), f"Got {plan['computed_gpa']}, courses={len(plan['courses'])}"
+    assert plan["computed_gpa"] == pytest.approx(2.87, abs=0.01), f"Got {plan['computed_gpa']}, courses={len(plan['courses'])}"
+    v_nf = test_client.get(f"/api/student/plans/{plan['id']}/verify-gpa?scale=northfield_4_0", headers=hdr).json()
+    assert v_nf["comparison"]["computed_gpa"] == pytest.approx(2.83, abs=0.01)
     assert plan["computed_completed_hours"] == 110, f"Got {plan['computed_completed_hours']} (passed={plan['computed_passed_plan_hours']}, exempt={plan['computed_exempt_hours']})"
     # Verify in-progress courses ('تدرس') are detected
     in_prog = plan["standing_detail"]["in_progress_codes"]
