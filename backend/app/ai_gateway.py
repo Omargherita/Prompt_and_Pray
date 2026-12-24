@@ -276,6 +276,7 @@ def invoke_configured_ai_text(
         cmd = cmd_map.get(binary)
         if not cmd:
             return {"used_external": False, "provider": f"cli_agent:{binary}", "text": "", "outbound_ai_log_id": ai_log_id}
+        cli_timeout = 15 if purpose == "schedule_chat_reply" else 60
         try:
             proc = subprocess.run(
                 cmd,
@@ -285,7 +286,7 @@ def invoke_configured_ai_text(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=60,
+                timeout=cli_timeout,
                 check=False,
             )
             out = (proc.stdout or "").strip()
@@ -1068,6 +1069,8 @@ def build_conversational_schedule_reply(
     eligibility: list[dict[str, Any]] | None = None,
     articles_by_num: dict[int, dict[str, Any]] | None = None,
     semester_type: str | None = None,
+    confirmed_courses: list[dict[str, Any]] | None = None,
+    dataset_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate a natural multi-turn conversational reply using the Admin-configured AI when available.
 
@@ -1119,12 +1122,52 @@ def build_conversational_schedule_reply(
             "used_configured_ai": False,
         }
 
-    # Build strictly anonymized, deterministic summary + official HU rules + eligibility for the configured AI
+    # Build strictly anonymized, deterministic summary + student confirmed plan + active semester + official HU rules
+    def _fmt_plan_course(c: dict[str, Any]) -> str:
+        code = str(c.get("catalog_code") or c.get("raw_code") or "").strip()
+        name = str(c.get("name") or "").strip()
+        return f"{code} ({name})" if name and name != code else code
+
+    passed_courses = [
+        _fmt_plan_course(c)
+        for c in (confirmed_courses or [])
+        if c.get("status") in {"passed", "exempt"} and (c.get("catalog_code") or c.get("raw_code"))
+    ][:40]
+    in_progress_courses = [
+        _fmt_plan_course(c)
+        for c in (confirmed_courses or [])
+        if c.get("status") == "in_progress" and (c.get("catalog_code") or c.get("raw_code"))
+    ][:15]
+    failed_courses = [
+        _fmt_plan_course(c)
+        for c in (confirmed_courses or [])
+        if c.get("status") in {"failed", "retaking_failed"} and (c.get("catalog_code") or c.get("raw_code"))
+    ][:15]
+    if not passed_courses and standing.get("passed_codes"):
+        passed_courses = sorted(str(x) for x in standing["passed_codes"])[:40]
+    if not in_progress_courses and standing.get("in_progress_codes"):
+        in_progress_courses = sorted(str(x) for x in standing["in_progress_codes"])[:15]
+    if not failed_courses and standing.get("failed_codes"):
+        failed_courses = sorted(str(x) for x in standing["failed_codes"])[:15]
+
     summary_obj = {
         "semester_type": semester_type or "regular",
+        "active_semester": (
+            {
+                "label_en": dataset_info.get("label_en") or "",
+                "label_ar": dataset_info.get("label_ar") or "",
+                "term": dataset_info.get("term") or "",
+                "semester_type": dataset_info.get("semester_type") or semester_type or "regular",
+            }
+            if dataset_info
+            else None
+        ),
         "gpa": standing.get("gpa"),
         "completed_hours": standing.get("completed_hours"),
         "on_probation": standing.get("on_probation"),
+        "passed_courses": passed_courses,
+        "in_progress_courses": in_progress_courses,
+        "failed_courses": failed_courses,
         "rule_max_credits": result.get("rule_max_credits"),
         "rule_min_credits": result.get("rule_min_credits"),
         "style": style,

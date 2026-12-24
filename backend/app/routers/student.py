@@ -147,6 +147,33 @@ def _auto_detect_dataset_id(
     return _resolve_dataset_id(conn, user, None), 0
 
 
+def _resolve_scheduling_dataset_id(
+    conn,
+    user: dict[str, Any],
+    requested_ds: int | None,
+    plan_dataset_id: int | None,
+) -> int:
+    """Resolve active semester dataset for eligibility/scheduling:
+    requested dataset_id -> student active_dataset_id -> Admin default active semester -> plan dataset_id.
+    """
+    if requested_ds:
+        row = conn.execute("SELECT id FROM datasets WHERE id = ?", (requested_ds,)).fetchone()
+        if row:
+            return int(row["id"])
+    if user.get("active_dataset_id"):
+        row = conn.execute("SELECT id FROM datasets WHERE id = ? AND is_active = 1", (user["active_dataset_id"],)).fetchone()
+        if row:
+            return int(row["id"])
+    row = conn.execute("SELECT id FROM datasets WHERE is_default = 1 AND is_active = 1 LIMIT 1").fetchone()
+    if row:
+        return int(row["id"])
+    if plan_dataset_id:
+        row = conn.execute("SELECT id FROM datasets WHERE id = ?", (plan_dataset_id,)).fetchone()
+        if row:
+            return int(row["id"])
+    return _resolve_dataset_id(conn, user, None)
+
+
 def _resolve_dataset_id(conn, user: dict[str, Any], requested_ds: int | None = None) -> int:
     if requested_ds:
         row = conn.execute("SELECT id FROM datasets WHERE id = ?", (requested_ds,)).fetchone()
@@ -245,6 +272,7 @@ class ScheduleChatTurn(BaseModel):
 class ScheduleRequest(BaseModel):
     prompt: str = Field(min_length=1)
     lang: str = "ar"
+    dataset_id: int | None = None
     history: list[ScheduleChatTurn] = Field(default_factory=list)
 
 
@@ -708,7 +736,7 @@ def what_can_i_take(dataset_id: int | None = None, student: dict = Depends(requi
                 "يرجى رفع خطتك الدراسية وتأكيدها أولاً قبل عرض المواد المتاحة للتسجيل.",
                 code="confirmed_plan_required",
             )
-        ds_id = _resolve_dataset_id(conn, student, dataset_id or int(plan["dataset_id"]))
+        ds_id = _resolve_scheduling_dataset_id(conn, student, dataset_id, int(plan["dataset_id"]))
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
         articles = load_articles_map(conn, ds_id)
@@ -748,9 +776,13 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
                 "يرجى رفع خطتك الدراسية وتأكيدها أولاً قبل بناء الجدول الدراسي.",
                 code="confirmed_plan_required",
             )
-        ds_id = int(plan["dataset_id"])
-        ds_info = conn.execute("SELECT semester_type FROM datasets WHERE id = ?", (ds_id,)).fetchone()
-        semester_type = ds_info["semester_type"] if ds_info and ds_info["semester_type"] else None
+        ds_id = _resolve_scheduling_dataset_id(conn, student, body.dataset_id, int(plan["dataset_id"]))
+        ds_row = conn.execute(
+            "SELECT id, slug, label_en, label_ar, term, semester_type FROM datasets WHERE id = ?",
+            (ds_id,),
+        ).fetchone()
+        ds_info = dict(ds_row) if ds_row else None
+        semester_type = ds_info["semester_type"] if ds_info and ds_info.get("semester_type") else None
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses WHERE dataset_id = ? ORDER BY code", (ds_id,)).fetchall()]
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections WHERE dataset_id = ? ORDER BY code, section", (ds_id,)).fetchall()]
         articles = load_articles_map(conn, ds_id)
@@ -804,6 +836,8 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             eligibility=eligibility,
             articles_by_num=articles,
             semester_type=semester_type,
+            confirmed_courses=plan["courses"],
+            dataset_info=ds_info,
         )
 
         cur = conn.execute(
@@ -823,6 +857,8 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
         log_audit(conn, actor_id=student["id"], actor_role="student", action="build_schedule", resource_type="schedule", resource_id=str(sched_record_id))
         return {
             "id": sched_record_id,
+            "dataset_id": ds_id,
+            "dataset": ds_info,
             "semester_type": semester_type,
             "intent": intent,
             "standing": standing,

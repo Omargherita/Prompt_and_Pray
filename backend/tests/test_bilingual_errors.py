@@ -911,6 +911,56 @@ def test_agy_live_model_probe_and_cli_flags(client: TestClient, monkeypatch):
         assert "--disable-slash-commands" in call2["cmd"]
         assert "--model" not in call2["cmd"]
 
+        # 4) schedule_chat_reply uses tight 15s CLI timeout so Build Schedule never stalls for 60s
+        out3 = gw.invoke_configured_ai_text(conn, student=None, purpose="schedule_chat_reply", prompt_text="Hello")
+        assert out3["used_external"] is True
+        assert recorded_calls[-1]["timeout"] == 15
+
+
+def test_build_schedule_grounds_active_semester_and_student_courses(client: TestClient, monkeypatch):
+    adm = _login(client, "admin@northfield.edu", "Admin123!")
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # Configure fake external AI to capture summary_obj
+    assert client.put(
+        "/api/admin/ai-config",
+        json={"mode": "gemini", "model": "gemini-2.5-flash", "api_key": "sk-grounding-test"},
+        headers=adm,
+    ).status_code == 200
+
+    import json as _json
+    import app.ai_gateway as gw
+
+    captured: dict = {}
+
+    def _fake_invoke(conn, *, student, purpose, prompt_text, system_prompt=""):
+        captured["purpose"] = purpose
+        captured["summary"] = _json.loads(prompt_text)
+        return {
+            "used_external": True,
+            "provider": "gemini",
+            "text": '{"reply_ar": "جدول مبني على خطتك والفصل الفعّال.", "reply_en": "Schedule grounded on your plan and active semester."}',
+            "outbound_ai_log_id": 1,
+        }
+
+    monkeypatch.setattr(gw, "invoke_configured_ai_text", _fake_invoke)
+
+    r = client.post(
+        "/api/student/build-schedule",
+        json={"prompt": "بدي 12 ساعة بأقل أيام دوام", "lang": "ar"},
+        headers=sara,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["dataset_id"] >= 1
+    assert isinstance(body.get("dataset"), dict) and body["dataset"]["id"] == body["dataset_id"]
+    summary = captured["summary"]
+    assert isinstance(summary.get("active_semester"), dict)
+    assert summary["active_semester"]["label_en"] == body["dataset"]["label_en"]
+    assert isinstance(summary.get("passed_courses"), list) and len(summary["passed_courses"]) > 0
+    assert "in_progress_courses" in summary and "failed_courses" in summary
+
+
 
 
 
