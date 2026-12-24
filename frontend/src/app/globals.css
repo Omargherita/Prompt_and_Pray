@@ -1090,21 +1090,25 @@ input[dir="ltr"] {
 .modal-backdrop {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
   z-index: 100;
-  background: rgba(10, 10, 10, 0.42);
-  backdrop-filter: blur(4px);
+  background: transparent;
   display: grid;
   place-items: center;
   padding: 20px;
-  animation: modal-fade 0.16s ease-out;
 }
 .modal-card {
   width: min(440px, 100%);
   background: var(--surface);
   color: var(--ink);
   border-radius: var(--r-lg);
+  border: 1px solid rgba(10, 10, 10, 0.06);
   padding: 28px;
-  box-shadow: var(--shadow-float);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.16),
+    0 6px 18px rgba(0, 0, 0, 0.08);
   animation: modal-pop 0.18s ease-out;
 }
 .modal-card p {
@@ -1124,11 +1128,6 @@ button.danger {
 }
 button.danger:hover:enabled {
   background: var(--ink);
-}
-@keyframes modal-fade {
-  from {
-    opacity: 0;
-  }
 }
 @keyframes modal-pop {
   from {

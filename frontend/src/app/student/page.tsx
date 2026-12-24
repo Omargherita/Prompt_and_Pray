@@ -33,6 +33,7 @@ interface ScheduleTurn {
   text: string;
   result?: BuildScheduleResponse;
   selectedRank?: number;
+  elapsedMs?: number;
 }
 
 export default function StudentPage() {
@@ -59,7 +60,11 @@ export default function StudentPage() {
   const confirmedPlan = plans.find((p) => p.status === "confirmed") || null;
   const scheduleLocked = uploading || Boolean(pendingPlan) || !confirmedPlan;
   const dataset = datasets.find((d) => d.id === confirmedPlan?.dataset_id);
-  const summer = dataset?.semester_type === "summer";
+  const activeDataset =
+    datasets.find((d) => d.id === user?.active_dataset_id) ??
+    datasets.find((d) => Boolean(d.is_default)) ??
+    dataset;
+  const summer = activeDataset?.semester_type === "summer";
   const scheduleChips = (
     summer
       ? [
@@ -302,6 +307,7 @@ export default function StudentPage() {
       { id: userTurnId, role: "user", text: message },
     ]);
     setPrompt("");
+    const startedAt = performance.now();
     try {
       const res = await apiFetch<BuildScheduleResponse>(
         "/api/student/build-schedule",
@@ -310,6 +316,7 @@ export default function StudentPage() {
           body: JSON.stringify({ prompt: message, lang, history }),
         },
       );
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
       const replyText =
         (ar
           ? res.assistant_reply_ar || res.explanations?.ar
@@ -329,6 +336,7 @@ export default function StudentPage() {
           text: replyText,
           result: res,
           selectedRank: 0,
+          elapsedMs,
         },
       ]);
     } catch (err) {
@@ -894,7 +902,21 @@ export default function StudentPage() {
       {tab === "schedule" && (
         <article className="stack schedule-chat">
           <div className="row">
-            <h2>{t("tabSchedule")}</h2>
+            <div>
+              <h2>{t("tabSchedule")}</h2>
+              {activeDataset && (
+                <small>
+                  {ar ? "الفصل النشط:" : "Active semester:"}{" "}
+                  {datasetLabel(activeDataset, lang)}
+                  {activeDataset.term && (
+                    <>
+                      {" · "}
+                      <Bidi>{activeDataset.term}</Bidi>
+                    </>
+                  )}
+                </small>
+              )}
+            </div>
             {schedTurns.length > 0 && (
               <button
                 type="button"
@@ -971,6 +993,29 @@ export default function StudentPage() {
                       <>
                         {" · "}
                         <Bidi>{res.ai_provider_used}</Bidi>
+                      </>
+                    )}
+                    {turn.role === "assistant" &&
+                      res?.used_configured_ai != null && (
+                        <>
+                          {" · "}
+                          {res.used_configured_ai
+                            ? ar
+                              ? "رد ذكاء اصطناعي مرتبط بالخطة"
+                              : "Plan-grounded AI"
+                            : ar
+                              ? "محرك القواعد الحتمي"
+                              : "Deterministic rules engine"}
+                        </>
+                      )}
+                    {turn.role === "assistant" && turn.elapsedMs != null && (
+                      <>
+                        {" · "}
+                        <Bidi>
+                          {turn.elapsedMs >= 1000
+                            ? `${(turn.elapsedMs / 1000).toFixed(1)}s`
+                            : `${turn.elapsedMs}ms`}
+                        </Bidi>
                       </>
                     )}
                   </small>
