@@ -199,6 +199,8 @@ export interface SuggestedSchedule {
   total_credits: number;
   hard_courses_count: number;
   max_hard_courses: number;
+  campus_days_count?: number;
+  campus_days?: string[];
   rule_violations: { rule: string; article: number; course: string; message: string }[];
   is_valid_all_rules: boolean;
   preferences_satisfied: string[];
@@ -223,6 +225,10 @@ export interface BuildScheduleResponse {
   };
   standing: StandingDetail;
   explanations: { ar: string; en: string };
+  assistant_reply_ar?: string;
+  assistant_reply_en?: string;
+  ai_provider_used?: string;
+  used_configured_ai?: boolean;
   target_credits_effective: number;
   rule_max_credits: number;
   rule_min_credits: number;

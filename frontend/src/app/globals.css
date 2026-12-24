@@ -1062,9 +1062,28 @@ input[dir="ltr"] {
 input[dir="ltr"] {
   text-align: left;
 }
-.workspace > .preview-editor {
+.workspace > .preview-editor,
+.workspace > .schedule-chat {
   grid-column: 1 / -1;
   max-width: none;
+}
+.schedule-feed {
+  max-height: 62vh;
+  min-height: 240px;
+}
+.schedule-reply {
+  max-width: 100%;
+  width: 100%;
+}
+.schedule-turn-body {
+  margin-top: 12px;
+}
+.schedule-composer {
+  max-width: none;
+}
+.schedule-composer textarea {
+  min-height: 60px;
+  flex: 1 1 240px;
 }
 .preview-editor .preview-controls {
   justify-content: space-between;

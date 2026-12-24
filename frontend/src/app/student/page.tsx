@@ -1,9 +1,9 @@
 "use client";
 
-import { CircleCheck, Clock3 } from "lucide-react";
+import { ArrowUp, CircleCheck, Clock3 } from "lucide-react";
 import { Timestamp } from "@/components/Timestamp";
 import { useI18n } from "@/lib/i18n";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { Desk } from "@/components/Desk";
 import { useWorkspace } from "@/lib/workspace";
@@ -25,6 +25,14 @@ import type {
 } from "@/lib/types";
 
 type Tab = "plan" | "eligible" | "schedule" | "whatif" | "advisor";
+
+interface ScheduleTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  result?: BuildScheduleResponse;
+  selectedRank?: number;
+}
 
 export default function StudentPage() {
   const { user, ar, lang, t, busy, error, run, setError } =
@@ -98,12 +106,16 @@ export default function StudentPage() {
   const [liveVerify, setLiveVerify] = useState<
     StudyPlan["gpa_verification"] | null
   >(null);
-  const [schedResult, setSchedResult] = useState<BuildScheduleResponse | null>(
-    null,
-  );
-  const [schedRankIdx, setSchedRankIdx] = useState(0);
+  const [schedTurns, setSchedTurns] = useState<ScheduleTurn[]>([]);
   const [schedLoading, setSchedLoading] = useState(false);
   const [schedErr, setSchedErr] = useState("");
+  const schedFeedRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (schedFeedRef.current) {
+      schedFeedRef.current.scrollTop = schedFeedRef.current.scrollHeight;
+    }
+  }, [schedTurns.length, schedLoading]);
 
   const [whatIfCodes, setWhatIfCodes] = useState("");
   const [whatIfRes, setWhatIfRes] = useState<
@@ -176,7 +188,7 @@ export default function StudentPage() {
     setDatasets(dsRes.datasets);
     setLiveVerify(null);
     setPlans(pRes.plans);
-    setSchedResult(null);
+    setSchedTurns([]);
     setWhatIfRes(null);
     const pending =
       pRes.plans.find((p) => p.status === "pending_confirmation") ?? null;
@@ -256,19 +268,46 @@ export default function StudentPage() {
 
   const runBuildSchedule = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    const message = prompt.trim();
+    if (!message || schedLoading) return;
     setSchedErr("");
-    setSchedResult(null);
     setSchedLoading(true);
+    const history = schedTurns.map(({ role, text }) => ({ role, text }));
+    const userTurnId = `u-${Date.now()}`;
+    setSchedTurns((prev) => [
+      ...prev,
+      { id: userTurnId, role: "user", text: message },
+    ]);
+    setPrompt("");
     try {
       const res = await apiFetch<BuildScheduleResponse>(
         "/api/student/build-schedule",
         {
           method: "POST",
-          body: JSON.stringify({ prompt, lang }),
+          body: JSON.stringify({ prompt: message, lang, history }),
         },
       );
-      setSchedResult(res);
-      setSchedRankIdx(0);
+      const replyText =
+        (ar
+          ? res.assistant_reply_ar || res.explanations?.ar
+          : res.assistant_reply_en || res.explanations?.en) ||
+        (res.schedules.length
+          ? ar
+            ? `اقترحت لك ${res.schedules.length} خيارات للجدول.`
+            : `I found ${res.schedules.length} schedule options for you.`
+          : ar
+            ? "لم أجد جدولًا مطابقًا لكل الشروط. جرّب تخفيف شرط أو تعديل الساعات."
+            : "No schedule matched all conditions. Try relaxing a constraint or adjusting credits.");
+      setSchedTurns((prev) => [
+        ...prev,
+        {
+          id: `a-${res.id}-${Date.now()}`,
+          role: "assistant",
+          text: replyText,
+          result: res,
+          selectedRank: 0,
+        },
+      ]);
     } catch (err) {
       setSchedErr(errorText(err, lang));
     } finally {
@@ -420,7 +459,6 @@ export default function StudentPage() {
   ];
   const v = liveVerify,
     cmp = v?.comparison;
-  const choice = schedResult?.schedules[schedRankIdx];
   const filtered = eligible.filter(
     (c) =>
       (eligFilter === "all" || c.status === eligFilter) &&
@@ -833,91 +871,190 @@ export default function StudentPage() {
         </>
       )}
       {tab === "schedule" && !needsPlan && (
-        <>
-          <article>
-            <form className="stack" onSubmit={runBuildSchedule}>
-              <label>
-                {ar ? "طلب الجدول" : "Schedule request"}
-                <textarea
-                  required
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder={
-                    ar
+        <article className="stack schedule-chat">
+          <div className="row">
+            <h2>{t("tabSchedule")}</h2>
+            {schedTurns.length > 0 && (
+              <button
+                type="button"
+                className="plain"
+                disabled={schedLoading}
+                onClick={() => {
+                  setSchedTurns([]);
+                  setSchedErr("");
+                }}
+              >
+                {ar ? "محادثة جديدة" : "New chat"}
+              </button>
+            )}
+          </div>
+          <div
+            ref={schedFeedRef}
+            className="feed schedule-feed"
+            role="log"
+            aria-live="polite"
+          >
+            {!schedTurns.length && (
+              <p>
+                {ar
+                  ? "أخبرني كيف تريد جدولك هذا الفصل (عدد الساعات، الأيام الفارغة، أو أوقات المحاضرات) وسأساعدك خطوة بخطوة."
+                  : "Tell me how you want your schedule this semester (credits, off days, or preferred times) and we can refine it together."}
+              </p>
+            )}
+            {schedTurns.map((turn) => {
+              const res = turn.result;
+              const rankIdx = turn.selectedRank ?? 0;
+              const choice = res?.schedules[rankIdx];
+              return (
+                <div
+                  key={turn.id}
+                  className={
+                    turn.role === "user"
+                      ? "bubble mine"
+                      : "bubble schedule-reply"
+                  }
+                >
+                  <small>
+                    {turn.role === "user"
+                      ? t("roleStudent")
+                      : ar
+                        ? "المرشد الذكي"
+                        : "AI Advisor"}
+                    {turn.role === "assistant" && res?.ai_provider_used && (
+                      <>
+                        {" · "}
+                        <Bidi>{res.ai_provider_used}</Bidi>
+                      </>
+                    )}
+                  </small>
+                  <p dir="auto">{turn.text}</p>
+                  {res && (
+                    <div className="stack schedule-turn-body">
+                      {res.intent.understood_items.length > 0 && (
+                        <details>
+                          <summary>
+                            {t("understoodTitle")} (
+                            {res.intent.understood_items.length})
+                          </summary>
+                          {res.intent.understood_items.map((x, i) => (
+                            <p key={i}>
+                              <em>{t(x.kind)}</em>{" "}
+                              {ar ? x.text_ar : x.text_en}
+                            </p>
+                          ))}
+                        </details>
+                      )}
+                      {res.intent.injection_flags.length > 0 && (
+                        <p className="warning">
+                          {ar
+                            ? res.intent.injection_notice_ar
+                            : res.intent.injection_notice_en}
+                        </p>
+                      )}
+                      {res.schedules.length > 0 && (
+                        <>
+                          <div className="actions">
+                            {res.schedules.map((s, i) => (
+                              <button
+                                key={s.rank}
+                                type="button"
+                                aria-pressed={i === rankIdx}
+                                onClick={() =>
+                                  setSchedTurns((prev) =>
+                                    prev.map((item) =>
+                                      item.id === turn.id
+                                        ? { ...item, selectedRank: i }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                              >
+                                {ar ? "جدول" : "Option"} {s.rank} ·{" "}
+                                {s.total_credits} {ar ? "ساعة" : "cr"}
+                                {s.campus_days_count != null && (
+                                  <>
+                                    {" · "}
+                                    {s.campus_days_count}{" "}
+                                    {ar ? "أيام" : "days"}
+                                  </>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                          {choice && (
+                            <WeeklyTimetable
+                              key={`${turn.id}-${rankIdx}`}
+                              sections={choice.sections}
+                            />
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {schedLoading && (
+              <div className="bubble">
+                <small role="status">
+                  {ar ? "جارٍ بناء الجدول والتفكير…" : "Building your schedule…"}
+                </small>
+              </div>
+            )}
+          </div>
+          {schedErr && <p role="alert">{schedErr}</p>}
+          <form className="stack schedule-composer" onSubmit={runBuildSchedule}>
+            <div className="actions">
+              <textarea
+                rows={2}
+                required
+                disabled={schedLoading}
+                aria-label={ar ? "طلب الجدول" : "Schedule request"}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    runBuildSchedule();
+                  }
+                }}
+                placeholder={
+                  schedTurns.length
+                    ? ar
+                      ? "اطلب تعديلاً (مثلاً: خفف الساعات أو غير يوم الإجازة)..."
+                      : "Ask for a change (e.g., fewer credits or a different day off)..."
+                    : ar
                       ? "اكتب تفضيلاتك للجدول أو اختر من الاقتراحات بالأسفل..."
                       : "Describe your schedule preferences, or tap a suggestion below..."
-                  }
-                  dir="auto"
-                />
-              </label>
-              <div
-                className="actions"
-                role="group"
-                aria-label={ar ? "اقتراحات سريعة" : "Quick suggestions"}
-              >
-                {scheduleChips.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    onClick={() => appendPromptChip(chip.text)}
-                  >
-                    + {chip.label}
-                  </button>
-                ))}
-              </div>
+                }
+                dir="auto"
+              />
               <button
                 className="primary"
+                aria-label={t("buildScheduleBtn")}
                 disabled={schedLoading || !prompt.trim()}
               >
-                {t("buildScheduleBtn")}
+                <ArrowUp aria-hidden="true" />
               </button>
-            </form>
-          </article>
-          {schedErr && <p role="alert">{schedErr}</p>}
-          {schedResult && (
-            <article className="stack">
-              <h2>{t("understoodTitle")}</h2>
-              {schedResult.intent.understood_items.map((x, i) => (
-                <p key={i}>
-                  <em>{t(x.kind)}</em> {ar ? x.text_ar : x.text_en}
-                </p>
+            </div>
+            <div
+              className="actions"
+              role="group"
+              aria-label={ar ? "اقتراحات سريعة" : "Quick suggestions"}
+            >
+              {scheduleChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  disabled={schedLoading}
+                  onClick={() => appendPromptChip(chip.text)}
+                >
+                  + {chip.label}
+                </button>
               ))}
-              {schedResult.intent.injection_flags.length > 0 && (
-                <p className="warning">
-                  {ar
-                    ? schedResult.intent.injection_notice_ar
-                    : schedResult.intent.injection_notice_en}
-                </p>
-              )}
-              <div className="actions">
-                {schedResult.schedules.map((s, i) => (
-                  <button
-                    key={s.rank}
-                    aria-pressed={i === schedRankIdx}
-                    onClick={() => setSchedRankIdx(i)}
-                  >
-                    {ar ? "جدول" : "Option"} {s.rank} · {s.total_credits}{" "}
-                    {ar ? "ساعة" : "credits"}
-                  </button>
-                ))}
-              </div>
-              {choice ? (
-                <>
-                  <WeeklyTimetable
-                    key={schedResult.id + "-" + schedRankIdx}
-                    sections={choice.sections}
-                  />
-                </>
-              ) : (
-                <p>
-                  {ar
-                    ? "لا يوجد جدول مطابق. جرّب تخفيف الشروط."
-                    : "No matching schedule. Try relaxing a condition."}
-                </p>
-              )}
-            </article>
-          )}
-        </>
+            </div>
+          </form>
+        </article>
       )}
       {tab === "whatif" && !needsPlan && (
         <article className="stack">
