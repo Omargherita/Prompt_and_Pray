@@ -385,6 +385,38 @@ def _quote_for_article(articles_by_num: dict[int, dict[str, Any]], art_num: int,
     }
 
 
+# Policy Sign-Off #2: 1910011250 Data Structures requires BOTH OOP 1 Lecture & OOP 1 Lab
+_POLICY_REQUIRED_PREREQS: dict[str, tuple[str, ...]] = {
+    "1910011250": ("1910011110", "1910011111"),
+}
+
+
+def effective_prerequisites(course: dict[str, Any]) -> list[str]:
+    """Return effective flat AND-list prerequisites (Policy Sign-Off #1 & #2).
+
+    For the real Northfield/HU catalog entry 1910011250 (which lists 1910011110),
+    require BOTH 1910011110 (OOP 1 Lecture) AND 1910011111 (OOP 1 Lab).
+    """
+    code = str(course.get("code") or "").strip()
+    prereqs = split_codes(course.get("prerequisites", ""))
+    if code == "1910011250" and prereqs:
+        for req in _POLICY_REQUIRED_PREREQS[code]:
+            if req not in prereqs:
+                prereqs.append(req)
+    return prereqs
+
+
+def is_summer_term(term: str | None) -> bool:
+    """Return True for summer terms ending in -S / -3 or containing 'صيفي' / 'summer' (Policy Sign-Off #3)."""
+    if not term:
+        return False
+    s = str(term).strip()
+    if re.search(r"[-/](?:[Ss]|3)$", s):
+        return True
+    norm = normalize_arabic(s)
+    return "صيفي" in norm or "summer" in norm
+
+
 def evaluate_course_eligibility(
     *,
     courses: list[dict[str, Any]],
@@ -408,7 +440,8 @@ def evaluate_course_eligibility(
             passed.pop(c, None)
             in_progress.discard(c)
 
-    completed_hours = int(standing["completed_hours"])
+    # Policy Sign-Off #5: exclude remedial '99' & exempt hours from 80CH/90CH prerequisite gates
+    completed_hours = int(standing.get("completed_hours_without_remedial", standing.get("passed_plan_hours", standing["completed_hours"])))
     completed_buckets: set[str] = set()
     if bucket_summary:
         for bname, info in bucket_summary.items():
@@ -425,7 +458,7 @@ def evaluate_course_eligibility(
         diff = int(c.get("difficulty") or 2)
         category = c.get("category") or "required"
         notes = c.get("notes") or ""
-        prereqs = split_codes(c.get("prerequisites", ""))
+        prereqs = effective_prerequisites(c)
         coreqs = split_codes(c.get("corequisites", ""))
         course_secs = sections_by_code.get(code, [])
 
@@ -612,17 +645,25 @@ def validate_schedule_rules(
     standing: dict[str, Any],
     advisor_approved_overload: bool = False,
     allow_under_12_graduating: bool = False,
+    term: str | None = None,
 ) -> list[dict[str, Any]]:
     """Validate a candidate schedule against ALL 9 mandatory rules (R1–R9).
+
+    Policy Sign-Off updates:
+    - #2: 1910011250 requires BOTH 1910011110 and 1910011111.
+    - #3: Summer term (-S/-3) max 9 credits (min 0). Regular term min 9 credits (max 18, 21 overload, 12 probation).
+    - #5: 80CH/90CH gates use completed_hours_without_remedial (excludes remedial 99 & exempt).
 
     Returns list of violations; empty list means 100% valid schedule.
     """
     violations: list[dict[str, Any]] = []
     passed = standing["passed_grades"]
     in_progress = set(standing["in_progress_codes"])
-    completed_hours = int(standing["completed_hours"])
+    completed_hours = int(standing.get("completed_hours_without_remedial", standing.get("passed_plan_hours", standing["completed_hours"])))
     on_probation = bool(standing["on_probation"])
     gpa = float(standing["gpa"])
+    inferred_term = term or next((s.get("term") for s in chosen_sections if s.get("term")), None)
+    summer = is_summer_term(inferred_term)
 
     chosen_codes: list[str] = []
     code_counts: dict[str, int] = {}
@@ -648,9 +689,9 @@ def validate_schedule_rules(
         # R7: Passed >= C cannot repeat
         if code in passed and passed[code] not in REPEATABLE_GRADES:
             violations.append({"rule": "R7", "article": 12, "course": code, "message": f"{code} already passed with {passed[code]} (>= C); cannot repeat."})
-        # R1: Prerequisites
+        # R1: Prerequisites (Policy Sign-Off #2 & #5)
         if course:
-            for p in split_codes(course.get("prerequisites", "")):
+            for p in effective_prerequisites(course):
                 m_ch = re.match(r"^(\d+)CH$", p, re.I)
                 if m_ch:
                     if completed_hours < int(m_ch.group(1)):
@@ -684,18 +725,22 @@ def validate_schedule_rules(
                     "message": f"Time overlap between {a['code']} sec {a['section']} and {b['code']} sec {b['section']}.",
                 })
 
-    # R4: Credit limits
-    if on_probation:
-        if total_credits > 12:
-            violations.append({"rule": "R4", "article": 5, "course": "", "message": f"On probation (GPA {gpa} < 2.0): max 12 credits, got {total_credits}."})
+    # R4: Credit limits (Policy Sign-Off #3: summer max 9 / min 0; regular min 9, max 18 / 21 overload / 12 probation)
+    if summer:
+        if total_credits > 9:
+            violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Summer term maximum load is 9 credits, got {total_credits}."})
     else:
-        if total_credits > 21:
-            violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Absolute max is 21 credits, got {total_credits}."})
-        elif total_credits > 18:
-            if gpa < 3.0 or not advisor_approved_overload:
-                violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Over 18 credits ({total_credits}) requires GPA >= 3.0 and advisor approval."})
-    if total_credits < 12 and not allow_under_12_graduating:
-        violations.append({"rule": "R4", "article": 3, "course": "", "message": f"Minimum load is 12 credits, got {total_credits}."})
+        if on_probation:
+            if total_credits > 12:
+                violations.append({"rule": "R4", "article": 5, "course": "", "message": f"On probation (GPA {gpa} < 2.0): max 12 credits, got {total_credits}."})
+        else:
+            if total_credits > 21:
+                violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Absolute max is 21 credits, got {total_credits}."})
+            elif total_credits > 18:
+                if gpa < 3.0 or not advisor_approved_overload:
+                    violations.append({"rule": "R4", "article": 4, "course": "", "message": f"Over 18 credits ({total_credits}) requires GPA >= 3.0 and advisor approval."})
+        if total_credits < 9 and not allow_under_12_graduating:
+            violations.append({"rule": "R4", "article": 3, "course": "", "message": f"Minimum load is 9 credits, got {total_credits}."})
 
     # R9: Max hard courses
     max_hard = 1 if on_probation else 2
