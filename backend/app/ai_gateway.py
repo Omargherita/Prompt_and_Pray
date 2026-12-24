@@ -348,6 +348,188 @@ def invoke_configured_ai_text(
     return {"used_external": False, "provider": mode, "text": "", "outbound_ai_log_id": ai_log_id}
 
 
+_CURATED_MODELS: dict[str, list[dict[str, str]]] = {
+    "local_binary": [
+        {"id": "deterministic-local", "label": "Local Deterministic Engine (Offline)"},
+    ],
+    "gemini": [
+        {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+        {"id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro"},
+        {"id": "gemini-2.0-flash", "label": "Gemini 2.0 Flash"},
+    ],
+    "claude": [
+        {"id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5"},
+        {"id": "claude-3-7-sonnet-latest", "label": "Claude 3.7 Sonnet"},
+        {"id": "claude-3-5-sonnet-latest", "label": "Claude 3.5 Sonnet"},
+        {"id": "claude-3-5-haiku-latest", "label": "Claude 3.5 Haiku"},
+    ],
+    "codex": [
+        {"id": "gpt-5-codex", "label": "GPT-5 Codex"},
+        {"id": "gpt-5", "label": "GPT-5"},
+        {"id": "gpt-4.1", "label": "GPT-4.1"},
+        {"id": "gpt-4o-mini", "label": "GPT-4o mini"},
+        {"id": "o4-mini", "label": "o4-mini"},
+    ],
+    "t3": [
+        {"id": "default", "label": "T3 Default Profile"},
+        {"id": "gpt-5-codex", "label": "GPT-5 Codex"},
+        {"id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5"},
+        {"id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro"},
+    ],
+    "t3-code": [
+        {"id": "default", "label": "T3 Code Default Profile"},
+        {"id": "gpt-5-codex", "label": "GPT-5 Codex"},
+        {"id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5"},
+    ],
+    "agy": [
+        {"id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro"},
+        {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+        {"id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5"},
+    ],
+    "opencode": [
+        {"id": "deepseek/deepseek-chat", "label": "DeepSeek Chat"},
+        {"id": "deepseek/deepseek-reasoner", "label": "DeepSeek Reasoner"},
+        {"id": "openai/gpt-4o-mini", "label": "OpenAI GPT-4o mini"},
+    ],
+    "aider": [
+        {"id": "sonnet", "label": "Claude Sonnet"},
+        {"id": "gpt-4.1", "label": "GPT-4.1"},
+        {"id": "gemini/gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+    ],
+}
+
+
+def _dedupe_models(models: list[dict[str, str]]) -> list[dict[str, str]]:
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+    for m in models:
+        mid = str(m.get("id") or "").strip()
+        if not mid or mid in seen:
+            continue
+        seen.add(mid)
+        out.append({"id": mid, "label": str(m.get("label") or mid).strip() or mid})
+    return out
+
+
+def fetch_available_ai_models(
+    conn: sqlite3.Connection,
+    *,
+    mode: str | None = None,
+    cli_binary: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Fetch available models for the selected AI provider or local CLI agent (5s timeout, safe fallback)."""
+    stored = get_ai_settings(conn, include_secret=True)
+    eff_mode = (mode or stored["mode"] or "local_binary").strip().lower()
+    eff_cli = (cli_binary or stored["cli_binary"] or "codex").strip().lower()
+    eff_key = (api_key if (api_key is not None and api_key.strip()) else str(stored.get("api_key") or "")).strip()
+    eff_base = (base_url if (base_url is not None and base_url.strip()) else str(stored.get("base_url") or "")).strip()
+
+    if eff_mode == "local_binary":
+        return {
+            "provider": "local_binary",
+            "source": "fallback",
+            "models": list(_CURATED_MODELS["local_binary"]),
+        }
+
+    if eff_mode == "cli_agent":
+        provider = f"cli_agent:{eff_cli}"
+        fallback = list(_CURATED_MODELS.get(eff_cli, _CURATED_MODELS["codex"]))
+        if eff_cli not in ALLOWED_CLI_BINARIES:
+            return {"provider": provider, "source": "fallback", "models": fallback}
+        detected_map = {item["name"]: item for item in detect_installed_cli_binaries()}
+        resolved = (detected_map.get(eff_cli) or {}).get("path") or shutil.which(eff_cli)
+        probe_cmds: dict[str, list[str]] = {
+            "opencode": [resolved, "models"] if resolved else [],
+            "aider": [resolved, "--list-models", ""] if resolved else [],
+        }
+        cmd = probe_cmds.get(eff_cli) or []
+        if cmd:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    shell=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    parsed: list[dict[str, str]] = []
+                    for line in proc.stdout.splitlines():
+                        tok = line.strip().lstrip("-*•").strip()
+                        if not tok or " " in tok or len(tok) > 80:
+                            continue
+                        if "/" in tok or any(k in tok.lower() for k in ("gpt", "claude", "gemini", "deepseek", "o1", "o3", "o4")):
+                            parsed.append({"id": tok, "label": tok})
+                    cleaned = _dedupe_models(parsed)[:40]
+                    if cleaned:
+                        return {"provider": provider, "source": "live", "models": cleaned}
+            except Exception:
+                pass
+        return {"provider": provider, "source": "fallback", "models": fallback}
+
+    fallback = list(_CURATED_MODELS.get(eff_mode, _CURATED_MODELS["codex"]))
+    if not eff_key:
+        return {"provider": eff_mode, "source": "fallback", "models": fallback}
+
+    try:
+        if eff_mode == "gemini":
+            r = httpx.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": eff_key},
+                timeout=5.0,
+            )
+            if r.status_code == 200:
+                items = []
+                for m in r.json().get("models") or []:
+                    methods = m.get("supportedGenerationMethods") or []
+                    if methods and "generateContent" not in methods:
+                        continue
+                    mid = str(m.get("name") or "").removeprefix("models/").strip()
+                    label = str(m.get("displayName") or mid).strip()
+                    if mid:
+                        items.append({"id": mid, "label": label})
+                cleaned = _dedupe_models(items)[:50]
+                if cleaned:
+                    return {"provider": "gemini", "source": "live", "models": cleaned}
+        elif eff_mode == "claude":
+            base = (eff_base or "https://api.anthropic.com").rstrip("/")
+            r = httpx.get(
+                f"{base}/v1/models",
+                headers={"x-api-key": eff_key, "anthropic-version": "2023-06-01"},
+                timeout=5.0,
+            )
+            if r.status_code == 200:
+                items = [
+                    {"id": str(m.get("id") or "").strip(), "label": str(m.get("display_name") or m.get("id") or "").strip()}
+                    for m in (r.json().get("data") or [])
+                ]
+                cleaned = _dedupe_models(items)[:50]
+                if cleaned:
+                    return {"provider": "claude", "source": "live", "models": cleaned}
+        elif eff_mode == "codex":
+            base = (eff_base or settings.OPENAI_COMPAT_BASE_URL or "https://api.openai.com/v1").rstrip("/")
+            r = httpx.get(
+                f"{base}/models",
+                headers={"Authorization": f"Bearer {eff_key}"},
+                timeout=5.0,
+            )
+            if r.status_code == 200:
+                items = [
+                    {"id": str(m.get("id") or "").strip(), "label": str(m.get("id") or "").strip()}
+                    for m in (r.json().get("data") or [])
+                ]
+                cleaned = _dedupe_models(items)[:60]
+                if cleaned:
+                    return {"provider": "codex", "source": "live", "models": cleaned}
+    except Exception:
+        pass
+
+    return {"provider": eff_mode, "source": "fallback", "models": fallback}
+
+
 def parse_student_request_local(
     *,
     conn: sqlite3.Connection,
@@ -355,26 +537,37 @@ def parse_student_request_local(
     request_text: str,
     catalog_courses: list[dict[str, Any]],
     has_approved_overload_review: bool = False,
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Offline bilingual Arabic (incl. Levantine/Jordanian) + English NLU parser.
+    """Offline bilingual Arabic (incl. Levantine/Jordanian) + English NLU parser with multi-turn history.
 
     Separates:
       - conditions (hard constraints — never broken)
       - preferences (soft constraints — satisfied when possible, explained when not)
     Treats ALL user input strictly as data (prompt injections flagged & ignored).
     """
+    prior_user_texts = [
+        str(turn.get("text") or "").strip()
+        for turn in (history or [])[-8:]
+        if str(turn.get("role") or "").lower() == "user" and str(turn.get("text") or "").strip()
+    ]
+    combined_for_nlu = "\n".join([*prior_user_texts, request_text.strip()]).strip()
+
     sanitized_text, _, ai_log_id = strip_pii_and_log(
         conn,
         student=student,
         purpose="parse_schedule_intent",
-        raw_text=request_text,
-        extra_payload={"catalog_size": len(catalog_courses)},
+        raw_text=combined_for_nlu,
+        extra_payload={"catalog_size": len(catalog_courses), "history_turns": len(prior_user_texts)},
     )
 
+    latest_sanitized = sanitized_text.splitlines()[-1] if sanitized_text else ""
     norm = normalize_arabic(sanitized_text)
+    latest_norm = normalize_arabic(latest_sanitized)
     digits_text = normalize_digits(sanitized_text)
+    latest_digits = normalize_digits(latest_sanitized)
     injection_flags = detect_prompt_injection(digits_text)
-    detected_style = detect_style_and_dialect(sanitized_text)
+    detected_style = detect_style_and_dialect(latest_sanitized or sanitized_text)
 
     conditions: dict[str, Any] = {
         "target_credits": None,
@@ -391,10 +584,16 @@ def parse_student_request_local(
     }
     understood_items: list[dict[str, str]] = []
 
-    # 1) Credit hours (e.g., "15 ساعة", "١٥ ساعة", "15 credit hours", "18 credits")
-    m_cr = re.search(r"\b(\d{1,2})\s*(?:ساعات?|ساعه|credit\s*hours?|credits?|hrs?|ch)\b", norm, re.I)
+    # 1) Credit hours — prefer latest turn if student updated target credits in follow-up
+    m_cr = re.search(r"\b(\d{1,2})\s*(?:ساعات?|ساعه|credit\s*hours?|credits?|hrs?|ch)\b", latest_norm, re.I)
     if not m_cr:
-        m_cr = re.search(r"(?:اسجل|سجل|بدي|want|need|take)\s*(\d{1,2})\b", norm, re.I)
+        m_cr = re.search(r"(?:اسجل|سجل|بدي|خليها|خليهم|want|need|take|make\s*it|try)\s*(\d{1,2})\b", latest_norm, re.I)
+    if not m_cr:
+        all_cr = list(re.finditer(r"\b(\d{1,2})\s*(?:ساعات?|ساعه|credit\s*hours?|credits?|hrs?|ch)\b", norm, re.I))
+        m_cr = all_cr[-1] if all_cr else None
+    if not m_cr:
+        all_cr2 = list(re.finditer(r"(?:اسجل|سجل|بدي|want|need|take)\s*(\d{1,2})\b", norm, re.I))
+        m_cr = all_cr2[-1] if all_cr2 else None
     if m_cr:
         hrs = int(m_cr.group(1))
         if 1 <= hrs <= 40:
@@ -404,6 +603,15 @@ def parse_student_request_local(
                 "text_en": f"{hrs} credit hours",
                 "text_ar": f"{hrs} ساعة معتمدة",
             })
+
+    # Detect explicit relaxation in latest turn (e.g., "عادي الساعة 8" / "allow 8 am")
+    relax_early = bool(
+        re.search(
+            r"(?:عادي|مسموح|شيل|الغي|تجاهل|allow|ok\s*with|okay\s*with|include|drop|remove)[^,.،؛]{0,25}?(?:8|8:00|الثامنه|صباح|early|morning)",
+            latest_norm,
+            re.I,
+        )
+    )
 
     # Preserve colons for HH:MM time extraction (normalize_arabic strips ':')
     time_norm = (
@@ -425,7 +633,7 @@ def parse_student_request_local(
         time_norm,
         re.I,
     )
-    if m_no_early and not re.search(r"(?:بعد|after)\s*(?:الساعه\s*)?" + re.escape(m_no_early.group(1)), m_no_early.group(0), re.I):
+    if m_no_early and not relax_early and not re.search(r"(?:بعد|after)\s*(?:الساعه\s*)?" + re.escape(m_no_early.group(1)), m_no_early.group(0), re.I):
         hh = int(m_no_early.group(1))
         mm = int(m_no_early.group(2) or 0)
         if 6 <= hh <= 12:
@@ -661,4 +869,172 @@ def build_grounded_explanation(
         else "هذا الاقتراح استشاري فقط ولا يُعد تسجيلاً نهائياً أو تلقائياً للمواد (المادة 19)."
     )
     return {"en": " ".join(en_parts), "ar": " ".join(ar_parts), "style": style}
+
+
+def _build_relaxation_suggestions(intent: dict[str, Any], result: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Build concrete actionable relaxation tips when no schedule satisfies all conditions."""
+    conds = intent.get("conditions") or {}
+    tips_en: list[str] = []
+    tips_ar: list[str] = []
+    if conds.get("no_start_before_min"):
+        hh = int(conds["no_start_before_min"]) // 60
+        mm = int(conds["no_start_before_min"]) % 60
+        tips_en.append(f"Allow early lectures before {hh:02d}:{mm:02d} (for example, reply 'allow 8 AM lectures').")
+        tips_ar.append(f"السماح بالمحاضرات قبل الساعة {hh:02d}:{mm:02d} (مثلاً اكتب: «عادي محاضرات الساعة 8»).")
+    if conds.get("exclude_days"):
+        days_en = ", ".join(conds["exclude_days"])
+        days_ar = "، ".join(_DAY_LABELS_AR.get(d, d) for d in conds["exclude_days"])
+        tips_en.append(f"Turn excluded day(s) ({days_en}) into a flexible preference instead of a hard block.")
+        tips_ar.append(f"تحويل استثناء يوم ({days_ar}) إلى تفضيل مرن بدلاً من شرط إلزامي.")
+    max_cr = result.get("rule_max_credits")
+    target = conds.get("target_credits")
+    if target and max_cr and target > max_cr:
+        tips_en.append(f"Lower target credits to {max_cr} or less to stay within your allowed load.")
+        tips_ar.append(f"خفض الساعات المطلوبة إلى {max_cr} ساعة أو أقل ضمن الحد المسموح به.")
+    elif target and target >= 15:
+        tips_en.append(f"Try a slightly lighter load such as {max(9, target - 3)} credit hours.")
+        tips_ar.append(f"جرّب تقليل الساعات قليلاً مثل {max(9, target - 3)} ساعة معتمدة.")
+    if not tips_en:
+        tips_en.append("Try adjusting your target credit hours or relaxing one time/day preference.")
+        tips_ar.append("جرّب تعديل عدد الساعات المطلوبة أو تخفيف أحد قيود الأوقات أو الأيام.")
+    return tips_en, tips_ar
+
+
+def build_conversational_schedule_reply(
+    conn: sqlite3.Connection,
+    *,
+    student: dict[str, Any],
+    lang: str,
+    prompt: str,
+    history: list[dict[str, str]] | None,
+    intent: dict[str, Any],
+    result: dict[str, Any],
+    standing: dict[str, Any],
+) -> dict[str, Any]:
+    """Generate a natural multi-turn conversational reply using the Admin-configured AI when available.
+
+    Deterministic scheduler.py (R1-R11) remains the single source of truth for schedule validity.
+    Zero student PII is ever sent to any external CLI agent or API.
+    """
+    base = build_grounded_explanation(lang=lang, intent=intent, result=result, standing=standing)
+    schedules = result.get("schedules") or []
+    style = base.get("style") or ("english_formal" if lang == "en" else "arabic_formal")
+
+    if schedules:
+        top = schedules[0]
+        campus_n = top.get("campus_days_count")
+        campus_days = top.get("campus_days") or []
+        campus_ar = ""
+        campus_en = ""
+        if campus_n:
+            days_ar_str = "، ".join(_DAY_LABELS_AR.get(d, d) for d in campus_days)
+            days_en_str = ", ".join(campus_days)
+            campus_ar = (
+                f" الدوام بأقل عدد أيام ممكن ({campus_n} أيام: {days_ar_str})."
+                if style == "jordanian_casual"
+                else f" يتطلب الخيار الأفضل {campus_n} أيام دوام جامعي فقط ({days_ar_str})."
+            )
+            campus_en = f" The top option minimizes campus attendance to {campus_n} day(s) ({days_en_str})."
+        follow_ar = (
+            " إذا بدك نعدّل الساعات أو نغيّر يوم أو نستثني مادة، احكيلي وبنعدّله فوراً."
+            if style == "jordanian_casual"
+            else " يمكنك طلب تعديل عدد الساعات أو الأوقات أو إضافة/استبعاد أي مادة في رسالتك التالية."
+        )
+        follow_en = " Tell me if you want to adjust credits, swap a time slot, or include/exclude any course."
+        fallback_ar = f"{base['ar']}{campus_ar}{follow_ar}".strip()
+        fallback_en = f"{base['en']}{campus_en}{follow_en}".strip()
+    else:
+        tips_en, tips_ar = _build_relaxation_suggestions(intent, result)
+        fallback_ar = f"{base['ar']} اقتراحات عملية: {' '.join(tips_ar)}".strip()
+        fallback_en = f"{base['en']} Suggested adjustments: {' '.join(tips_en)}".strip()
+
+    cfg = get_ai_settings(conn, include_secret=False)
+    active_provider = (
+        f"cli_agent:{cfg['cli_binary']}" if cfg["mode"] == "cli_agent" else cfg["mode"]
+    )
+    if cfg["mode"] == "local_binary":
+        return {
+            "assistant_reply_ar": fallback_ar,
+            "assistant_reply_en": fallback_en,
+            "ai_provider_used": "local_binary",
+            "used_configured_ai": False,
+        }
+
+    # Build strictly anonymized, deterministic summary for the configured AI
+    summary_obj = {
+        "gpa": standing.get("gpa"),
+        "completed_hours": standing.get("completed_hours"),
+        "on_probation": standing.get("on_probation"),
+        "rule_max_credits": result.get("rule_max_credits"),
+        "rule_min_credits": result.get("rule_min_credits"),
+        "style": style,
+        "understood_items": intent.get("understood_items") or [],
+        "schedules_found": len(schedules),
+        "top_schedule": (
+            {
+                "total_credits": schedules[0]["total_credits"],
+                "hard_courses_count": schedules[0]["hard_courses_count"],
+                "campus_days_count": schedules[0].get("campus_days_count"),
+                "campus_days": schedules[0].get("campus_days"),
+                "preferences_unsatisfied": schedules[0].get("preferences_unsatisfied") or [],
+                "courses": [
+                    f"{s.get('code')} ({s.get('name')}, {s.get('days')} {s.get('start_time')}-{s.get('end_time')})"
+                    for s in (schedules[0].get("sections") or [])
+                ],
+            }
+            if schedules
+            else None
+        ),
+        "notices_en": result.get("notices_en") or [],
+        "notices_ar": result.get("notices_ar") or [],
+        "recent_history": (history or [])[-4:],
+        "latest_user_message": prompt,
+    }
+    sys_prompt = (
+        "You are the Hashemite University Smart Registration Advisor. "
+        "Respond strictly based on the deterministic schedule JSON below (never invent courses or override rules R1-R11). "
+        "Return ONLY valid JSON: {\"reply_ar\": \"...\", \"reply_en\": \"...\"}. "
+        "Keep each reply concise (2-4 sentences), friendly, conversational, and actionable. "
+        "If schedules_found is 0, clearly explain why and propose concrete relaxations the student can try next."
+    )
+    ai_res = invoke_configured_ai_text(
+        conn,
+        student=student,
+        purpose="schedule_chat_reply",
+        prompt_text=json.dumps(summary_obj, ensure_ascii=False),
+        system_prompt=sys_prompt,
+    )
+    if ai_res.get("used_external") and ai_res.get("text"):
+        raw_out = str(ai_res["text"]).strip()
+        # Try parsing JSON block {"reply_ar": ..., "reply_en": ...}
+        m_json = re.search(r"\{[\s\S]*\}", raw_out)
+        if m_json:
+            try:
+                parsed = json.loads(m_json.group(0))
+                r_ar = str(parsed.get("reply_ar") or "").strip()
+                r_en = str(parsed.get("reply_en") or "").strip()
+                if r_ar or r_en:
+                    return {
+                        "assistant_reply_ar": r_ar or fallback_ar,
+                        "assistant_reply_en": r_en or fallback_en,
+                        "ai_provider_used": ai_res["provider"],
+                        "used_configured_ai": True,
+                    }
+            except json.JSONDecodeError:
+                pass
+        # Plain text fallback from configured AI
+        has_ar = bool(re.search(r"[\u0600-\u06FF]", raw_out))
+        return {
+            "assistant_reply_ar": raw_out if has_ar else fallback_ar,
+            "assistant_reply_en": raw_out if not has_ar else fallback_en,
+            "ai_provider_used": ai_res["provider"],
+            "used_configured_ai": True,
+        }
+
+    return {
+        "assistant_reply_ar": fallback_ar,
+        "assistant_reply_en": fallback_en,
+        "ai_provider_used": active_provider,
+        "used_configured_ai": False,
+    }
 

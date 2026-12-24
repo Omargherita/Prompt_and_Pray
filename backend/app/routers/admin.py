@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from ..ai_gateway import fetch_available_ai_models
 from ..arabic import normalize_course_name, normalize_digits
 from ..config import settings
 from ..data_loader import (
@@ -70,6 +71,23 @@ class UpdateAiConfigRequest(BaseModel):
     clear_api_key: bool = False
 
 
+class FetchAiModelsRequest(BaseModel):
+    mode: str | None = None
+    cli_binary: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+_BIDI_CONTROL_RE = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _clean_id_field(val: str | None) -> str:
+    """Strip Unicode bidi control marks and normalize Arabic-Indic digits (٠-٩ -> 0-9)."""
+    if not val:
+        return ""
+    return normalize_digits(_BIDI_CONTROL_RE.sub("", val)).strip()
+
+
 class CatalogCourseInput(BaseModel):
     id: int | None = None
     code: str
@@ -112,7 +130,7 @@ class UpdateTimetableRequest(BaseModel):
 
 
 def _parse_hhmm(val: str) -> int | None:
-    s = normalize_digits(val or "").strip()
+    s = _clean_id_field(val)
     if not s:
         return None
     m = re.match(r"^(\d{1,2}):(\d{2})$", s)
@@ -387,7 +405,7 @@ def update_dataset_catalog(dataset_id: int, body: UpdateCatalogRequest, admin: d
     seen_codes: set[str] = set()
     clean_rows: list[dict[str, Any]] = []
     for idx, item in enumerate(body.courses, start=1):
-        code = normalize_digits(item.code or "").strip()
+        code = _clean_id_field(item.code)
         name = (item.name or "").strip()
         if not code or not name:
             raise_bilingual_error(
@@ -411,15 +429,15 @@ def update_dataset_catalog(dataset_id: int, body: UpdateCatalogRequest, admin: d
                 code="invalid_catalog_row",
             )
         seen_codes.add(code)
-        notes_val = (item.notes or item.equivalent_codes or "").strip()
+        notes_val = _clean_id_field(item.notes or item.equivalent_codes)
         clean_rows.append(
             {
                 "code": code,
                 "name": name,
                 "name_norm": normalize_course_name(name),
                 "credits": int(item.credits),
-                "prerequisites": (item.prerequisites or "").strip(),
-                "corequisites": (item.corequisites or "").strip(),
+                "prerequisites": _clean_id_field(item.prerequisites),
+                "corequisites": _clean_id_field(item.corequisites),
                 "year": max(0, int(item.year or 0)),
                 "difficulty": min(5, max(1, int(item.difficulty or 2))),
                 "category": (item.category or "required").strip() or "required",
@@ -492,8 +510,8 @@ def update_dataset_timetable(dataset_id: int, body: UpdateTimetableRequest, admi
         clean_rows: list[dict[str, Any]] = []
         any_seats = False
         for idx, item in enumerate(body.sections, start=1):
-            code = normalize_digits(item.course_code or item.code or "").strip()
-            sec = normalize_digits(item.section_no or item.section or "").strip()
+            code = _clean_id_field(item.course_code or item.code)
+            sec = _clean_id_field(item.section_no or item.section)
             if not code or not sec:
                 raise_bilingual_error(
                     400,
@@ -501,8 +519,8 @@ def update_dataset_timetable(dataset_id: int, body: UpdateTimetableRequest, admi
                     f"يجب أن يحتوي الصف رقم #{idx} في الجدول الدراسي على رمز المادة ورقم الشعبة.",
                     code="invalid_timetable_row",
                 )
-            start_str = normalize_digits(item.start_time or "").strip()
-            end_str = normalize_digits(item.end_time or "").strip()
+            start_str = _clean_id_field(item.start_time)
+            end_str = _clean_id_field(item.end_time)
             start_min = _parse_hhmm(start_str)
             end_min = _parse_hhmm(end_str)
             if start_min == -1 or end_min == -1:
@@ -535,7 +553,7 @@ def update_dataset_timetable(dataset_id: int, body: UpdateTimetableRequest, admi
             credits_val = int(item.credits) if item.credits else int(cat_entry["credits"] if cat_entry else 0)
             clean_rows.append(
                 {
-                    "term": (item.term or default_term).strip(),
+                    "term": _clean_id_field(item.term or default_term),
                     "code": code,
                     "name": name,
                     "name_norm": normalize_course_name(name),
@@ -624,6 +642,39 @@ def update_admin_ai_config(body: UpdateAiConfigRequest, admin: dict = Depends(re
             },
         )
     return updated
+
+
+@router.post("/ai-models")
+def list_admin_ai_models(body: FetchAiModelsRequest | None = None, admin: dict = Depends(require_admin)):
+    """Fetch available models for the selected AI provider or local CLI agent (live with safe curated fallback)."""
+    req = body or FetchAiModelsRequest()
+    if req.mode is not None and req.mode.strip():
+        mode_clean = req.mode.strip().lower()
+        if mode_clean not in ALLOWED_AI_MODES:
+            raise_bilingual_error(
+                400,
+                f"Unsupported AI mode '{mode_clean}'. Allowed modes: local_binary, cli_agent, gemini, claude, codex.",
+                f"وضع الذكاء الاصطناعي '{mode_clean}' غير مدعوم. الأوضاع المتاحة: local_binary، cli_agent، gemini، claude، codex.",
+                code="invalid_ai_mode",
+            )
+    if req.cli_binary is not None and req.cli_binary.strip():
+        cli_clean = req.cli_binary.strip().lower()
+        if cli_clean not in ALLOWED_CLI_BINARIES:
+            allowed_list = ", ".join(sorted(ALLOWED_CLI_BINARIES))
+            raise_bilingual_error(
+                400,
+                f"Unsupported CLI agent '{cli_clean}'. Allowed agents: {allowed_list}.",
+                f"أداة السطر البرمجي '{cli_clean}' غير مدعومة. الأدوات المتاحة: {allowed_list}.",
+                code="invalid_cli_binary",
+            )
+    with db_session() as conn:
+        return fetch_available_ai_models(
+            conn,
+            mode=req.mode,
+            cli_binary=req.cli_binary,
+            api_key=req.api_key,
+            base_url=req.base_url,
+        )
 
 
 @router.get("/ratings")
