@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from ..arabic import normalize_course_name, normalize_digits
 from ..config import settings
 from ..data_loader import (
     BUNDLED_HU_GUIDE_PATH,
@@ -72,6 +73,98 @@ class UpdateAiConfigRequest(BaseModel):
     base_url: str = ""
     api_key: str | None = None
     clear_api_key: bool = False
+
+
+class CatalogCourseInput(BaseModel):
+    id: int | None = None
+    code: str
+    name: str
+    credits: int = 3
+    category: str = "required"
+    prerequisites: str = ""
+    corequisites: str = ""
+    year: int = 0
+    difficulty: int = 2
+    equivalent_codes: str = ""
+    notes: str = ""
+
+
+class UpdateCatalogRequest(BaseModel):
+    courses: list[CatalogCourseInput]
+
+
+class TimetableSectionInput(BaseModel):
+    id: int | None = None
+    course_code: str = ""
+    code: str = ""
+    name: str = ""
+    credits: int = 0
+    section_no: str = ""
+    section: str = ""
+    days: str = ""
+    start_time: str = ""
+    end_time: str = ""
+    room: str = ""
+    instructor: str = ""
+    department: str = ""
+    seats_left: int | None = None
+    seats: int | None = None
+    term: str = ""
+
+
+class UpdateTimetableRequest(BaseModel):
+    sections: list[TimetableSectionInput]
+
+
+def _parse_hhmm(val: str) -> int | None:
+    s = normalize_digits(val or "").strip()
+    if not s:
+        return None
+    m = re.match(r"^(\d{1,2}):(\d{2})$", s)
+    if not m:
+        return -1
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return -1
+    return hh * 60 + mm
+
+
+def _serialize_course_row(r: Any) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "code": r["code"],
+        "name": r["name"],
+        "credits": r["credits"],
+        "category": r["category"] or "required",
+        "prerequisites": r["prerequisites"] or "",
+        "corequisites": r["corequisites"] or "",
+        "year": r["year"] or 0,
+        "difficulty": r["difficulty"] if r["difficulty"] is not None else 2,
+        "equivalent_codes": r["notes"] or "",
+        "notes": r["notes"] or "",
+    }
+
+
+def _serialize_section_row(r: Any) -> dict[str, Any]:
+    seats_val = r["seats"] if r["seats_known"] else None
+    return {
+        "id": r["id"],
+        "course_code": r["code"],
+        "code": r["code"],
+        "name": r["name"] or "",
+        "credits": r["credits"] or 0,
+        "section_no": r["section"],
+        "section": r["section"],
+        "days": r["days"] or "",
+        "start_time": r["start_time"] or "",
+        "end_time": r["end_time"] or "",
+        "room": r["room"] or "",
+        "instructor": r["instructor"] or "",
+        "department": r["department"] or "",
+        "seats_left": seats_val,
+        "seats": seats_val,
+        "term": r["term"] or "",
+    }
 
 
 @router.get("/datasets")
@@ -273,6 +366,215 @@ async def upload_global_kb_file(
         "warnings": warnings,
         "validation": validation,
     }
+
+
+@router.get("/datasets/{dataset_id}/catalog")
+def get_dataset_catalog(dataset_id: int, admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        ds = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not ds:
+            raise_bilingual_error(
+                404,
+                f"Semester #{dataset_id} was not found.",
+                f"الفصل رقم #{dataset_id} غير موجود.",
+                code="dataset_not_found",
+            )
+        rows = conn.execute(
+            "SELECT * FROM courses WHERE dataset_id = ? ORDER BY code ASC, id ASC",
+            (dataset_id,),
+        ).fetchall()
+    courses = [_serialize_course_row(r) for r in rows]
+    return {"dataset_id": dataset_id, "count": len(courses), "courses": courses}
+
+
+@router.put("/datasets/{dataset_id}/catalog")
+def update_dataset_catalog(dataset_id: int, body: UpdateCatalogRequest, admin: dict = Depends(require_admin)):
+    seen_codes: set[str] = set()
+    clean_rows: list[dict[str, Any]] = []
+    for idx, item in enumerate(body.courses, start=1):
+        code = normalize_digits(item.code or "").strip()
+        name = (item.name or "").strip()
+        if not code or not name:
+            raise_bilingual_error(
+                400,
+                f"Catalog row #{idx} must include both a course code and a course name.",
+                f"يجب أن يحتوي الصف رقم #{idx} في دليل المواد على رمز المادة واسمها.",
+                code="invalid_catalog_row",
+            )
+        if code in seen_codes:
+            raise_bilingual_error(
+                400,
+                f"Duplicate course code '{code}' found in catalog payload.",
+                f"تم العثور على رمز مادة مكرر «{code}» في دليل المواد.",
+                code="duplicate_course_code",
+            )
+        if item.credits < 0 or item.credits > 12:
+            raise_bilingual_error(
+                400,
+                f"Invalid credits ({item.credits}) for course '{code}'. Credits must be between 0 and 12.",
+                f"عدد الساعات ({item.credits}) للمادة «{code}» غير صالح. يجب أن يكون بين 0 و12.",
+                code="invalid_catalog_row",
+            )
+        seen_codes.add(code)
+        notes_val = (item.notes or item.equivalent_codes or "").strip()
+        clean_rows.append(
+            {
+                "code": code,
+                "name": name,
+                "name_norm": normalize_course_name(name),
+                "credits": int(item.credits),
+                "prerequisites": (item.prerequisites or "").strip(),
+                "corequisites": (item.corequisites or "").strip(),
+                "year": max(0, int(item.year or 0)),
+                "difficulty": min(5, max(1, int(item.difficulty or 2))),
+                "category": (item.category or "required").strip() or "required",
+                "notes": notes_val,
+            }
+        )
+
+    with db_session() as conn:
+        ds = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not ds:
+            raise_bilingual_error(
+                404,
+                f"Semester #{dataset_id} was not found.",
+                f"الفصل رقم #{dataset_id} غير موجود.",
+                code="dataset_not_found",
+            )
+        replace_dataset_courses(conn, dataset_id, clean_rows)
+        log_audit(
+            conn,
+            actor_id=admin["id"],
+            actor_role="admin",
+            action="update_catalog",
+            resource_type="dataset",
+            resource_id=str(dataset_id),
+            detail={"count": len(clean_rows)},
+        )
+        rows = conn.execute(
+            "SELECT * FROM courses WHERE dataset_id = ? ORDER BY code ASC, id ASC",
+            (dataset_id,),
+        ).fetchall()
+    courses = [_serialize_course_row(r) for r in rows]
+    return {"dataset_id": dataset_id, "count": len(courses), "courses": courses}
+
+
+@router.get("/datasets/{dataset_id}/timetable")
+def get_dataset_timetable(dataset_id: int, admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        ds = conn.execute("SELECT id, has_seats FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not ds:
+            raise_bilingual_error(
+                404,
+                f"Semester #{dataset_id} was not found.",
+                f"الفصل رقم #{dataset_id} غير موجود.",
+                code="dataset_not_found",
+            )
+        rows = conn.execute(
+            "SELECT * FROM sections WHERE dataset_id = ? ORDER BY code ASC, section ASC, id ASC",
+            (dataset_id,),
+        ).fetchall()
+    sections = [_serialize_section_row(r) for r in rows]
+    return {"dataset_id": dataset_id, "count": len(sections), "has_seats": bool(ds["has_seats"]), "sections": sections}
+
+
+@router.put("/datasets/{dataset_id}/timetable")
+def update_dataset_timetable(dataset_id: int, body: UpdateTimetableRequest, admin: dict = Depends(require_admin)):
+    with db_session() as conn:
+        ds = conn.execute("SELECT id, term FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not ds:
+            raise_bilingual_error(
+                404,
+                f"Semester #{dataset_id} was not found.",
+                f"الفصل رقم #{dataset_id} غير موجود.",
+                code="dataset_not_found",
+            )
+        cat_map = {
+            r["code"]: dict(r)
+            for r in conn.execute("SELECT code, name, credits FROM courses WHERE dataset_id = ?", (dataset_id,)).fetchall()
+        }
+        default_term = str(ds["term"] or "")
+        clean_rows: list[dict[str, Any]] = []
+        any_seats = False
+        for idx, item in enumerate(body.sections, start=1):
+            code = normalize_digits(item.course_code or item.code or "").strip()
+            sec = normalize_digits(item.section_no or item.section or "").strip()
+            if not code or not sec:
+                raise_bilingual_error(
+                    400,
+                    f"Timetable row #{idx} must include both a course code and a section number.",
+                    f"يجب أن يحتوي الصف رقم #{idx} في الجدول الدراسي على رمز المادة ورقم الشعبة.",
+                    code="invalid_timetable_row",
+                )
+            start_str = normalize_digits(item.start_time or "").strip()
+            end_str = normalize_digits(item.end_time or "").strip()
+            start_min = _parse_hhmm(start_str)
+            end_min = _parse_hhmm(end_str)
+            if start_min == -1 or end_min == -1:
+                raise_bilingual_error(
+                    400,
+                    f"Invalid time format in timetable row #{idx} ({code} #{sec}). Use HH:MM (e.g. 09:30).",
+                    f"صيغة الوقت غير صالحة في الصف رقم #{idx} ({code} شعبة {sec}). استخدم صيغة HH:MM مثل 09:30.",
+                    code="invalid_timetable_row",
+                )
+            if start_min is not None and end_min is not None and end_min <= start_min:
+                raise_bilingual_error(
+                    400,
+                    f"End time must be after start time in timetable row #{idx} ({code} #{sec}).",
+                    f"يجب أن يكون وقت النهاية بعد وقت البداية في الصف رقم #{idx} ({code} شعبة {sec}).",
+                    code="invalid_timetable_row",
+                )
+            seats_raw = item.seats_left if item.seats_left is not None else item.seats
+            if seats_raw is not None and seats_raw < 0:
+                raise_bilingual_error(
+                    400,
+                    f"Seats left cannot be negative in timetable row #{idx} ({code} #{sec}).",
+                    f"لا يمكن أن يكون عدد المقاعد المتبقية سالباً في الصف رقم #{idx} ({code} شعبة {sec}).",
+                    code="invalid_timetable_row",
+                )
+            seats_known = seats_raw is not None
+            if seats_known:
+                any_seats = True
+            cat_entry = cat_map.get(code)
+            name = (item.name or (cat_entry["name"] if cat_entry else "") or code).strip()
+            credits_val = int(item.credits) if item.credits else int(cat_entry["credits"] if cat_entry else 0)
+            clean_rows.append(
+                {
+                    "term": (item.term or default_term).strip(),
+                    "code": code,
+                    "name": name,
+                    "name_norm": normalize_course_name(name),
+                    "credits": credits_val,
+                    "section": sec,
+                    "days": (item.days or "").strip(),
+                    "start_time": start_str,
+                    "end_time": end_str,
+                    "start_min": start_min,
+                    "end_min": end_min,
+                    "room": (item.room or "").strip(),
+                    "instructor": (item.instructor or "").strip(),
+                    "department": (item.department or "").strip(),
+                    "seats": int(seats_raw) if seats_known else None,
+                    "seats_known": seats_known,
+                }
+            )
+
+        replace_dataset_sections(conn, dataset_id, clean_rows, any_seats)
+        log_audit(
+            conn,
+            actor_id=admin["id"],
+            actor_role="admin",
+            action="update_timetable",
+            resource_type="dataset",
+            resource_id=str(dataset_id),
+            detail={"count": len(clean_rows), "has_seats": any_seats},
+        )
+        rows = conn.execute(
+            "SELECT * FROM sections WHERE dataset_id = ? ORDER BY code ASC, section ASC, id ASC",
+            (dataset_id,),
+        ).fetchall()
+    sections = [_serialize_section_row(r) for r in rows]
+    return {"dataset_id": dataset_id, "count": len(sections), "has_seats": any_seats, "sections": sections}
 
 
 @router.get("/ai-config")

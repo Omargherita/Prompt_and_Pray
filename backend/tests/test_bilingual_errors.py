@@ -515,5 +515,100 @@ def test_admin_and_student_semester_type_wiring(client: TestClient):
         assert sc["total_credits"] <= 9
 
 
+def test_admin_catalog_and_timetable_preview_and_edit(client: TestClient):
+    adm = _login(client, "admin@northfield.edu", "Admin123!")
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # Non-admin strictly 403
+    assert client.get("/api/admin/datasets/1/catalog", headers=sara).status_code == 403
+    assert client.get("/api/admin/datasets/1/timetable", headers=sara).status_code == 403
+
+    # Missing dataset -> bilingual 404
+    r_404 = client.get("/api/admin/datasets/9999/catalog", headers=adm)
+    assert r_404.status_code == 404
+    _assert_bilingual(r_404.json()["detail"], expected_code="dataset_not_found")
+
+    # Create fresh semester to test full GET/PUT catalog & timetable lifecycle
+    ds_id = client.post(
+        "/api/admin/datasets",
+        json={"label_en": "HU Fall 2027", "label_ar": "الأول 2027", "semester_type": "first", "term": "2027-1"},
+        headers=adm,
+    ).json()["id"]
+
+    # Invalid catalog payloads -> bilingual 400
+    r_dup = client.put(
+        f"/api/admin/datasets/{ds_id}/catalog",
+        json={
+            "courses": [
+                {"code": "1910011100", "name": "Intro CS", "credits": 3},
+                {"code": "1910011100", "name": "Duplicate CS", "credits": 3},
+            ]
+        },
+        headers=adm,
+    )
+    assert r_dup.status_code == 400
+    _assert_bilingual(r_dup.json()["detail"], expected_code="duplicate_course_code")
+
+    # Valid PUT catalog -> GET catalog reflects edits
+    r_cat = client.put(
+        f"/api/admin/datasets/{ds_id}/catalog",
+        json={
+            "courses": [
+                {"code": "1910011100", "name": "Programming 1", "credits": 3, "category": "required", "prerequisites": "", "equivalent_codes": "151001100"},
+                {"code": "1910011110", "name": "OOP 1", "credits": 3, "category": "required", "prerequisites": "1910011100"},
+            ]
+        },
+        headers=adm,
+    )
+    assert r_cat.status_code == 200, r_cat.text
+    assert r_cat.json()["count"] == 2
+    g_cat = client.get(f"/api/admin/datasets/{ds_id}/catalog", headers=adm).json()
+    assert g_cat["count"] == 2
+    assert g_cat["courses"][0]["code"] == "1910011100"
+    assert g_cat["courses"][0]["equivalent_codes"] == "151001100"
+
+    # Invalid timetable time order -> bilingual 400
+    r_bad_t = client.put(
+        f"/api/admin/datasets/{ds_id}/timetable",
+        json={"sections": [{"course_code": "1910011100", "section_no": "1", "days": "Sun Tue", "start_time": "11:00", "end_time": "10:00"}]},
+        headers=adm,
+    )
+    assert r_bad_t.status_code == 400
+    _assert_bilingual(r_bad_t.json()["detail"], expected_code="invalid_timetable_row")
+
+    # Valid PUT timetable -> GET timetable reflects edits & enriches course name/credits
+    r_tt = client.put(
+        f"/api/admin/datasets/{ds_id}/timetable",
+        json={
+            "sections": [
+                {
+                    "course_code": "1910011100",
+                    "section_no": "1",
+                    "days": "Sun Tue Thu",
+                    "start_time": "09:30",
+                    "end_time": "10:30",
+                    "room": "IT-201",
+                    "instructor": "Dr. Ahmad",
+                    "seats_left": 25,
+                    "term": "2027-1",
+                }
+            ]
+        },
+        headers=adm,
+    )
+    assert r_tt.status_code == 200, r_tt.text
+    assert r_tt.json()["count"] == 1
+    assert r_tt.json()["has_seats"] is True
+    g_tt = client.get(f"/api/admin/datasets/{ds_id}/timetable", headers=adm).json()
+    assert g_tt["count"] == 1
+    sec = g_tt["sections"][0]
+    assert sec["course_code"] == "1910011100"
+    assert sec["section_no"] == "1"
+    assert sec["seats_left"] == 25
+    assert sec["name"] == "Programming 1"
+    assert sec["credits"] == 3
+
+
+
 
 
