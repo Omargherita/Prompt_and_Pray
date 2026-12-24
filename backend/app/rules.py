@@ -83,6 +83,7 @@ def compute_academic_standing(
     exempt_hours = 0
     remedial_99_hours = 0
     remedial_99_codes: list[str] = []
+    remedial_99_counted: set[str] = set()
     in_progress_hours = 0
     in_progress_codes: set[str] = set()
     retaking_failed_codes: set[str] = set()
@@ -108,7 +109,8 @@ def compute_academic_standing(
 
         if is_rem:
             remedial_99_codes.append(code)
-            if status in {"exempt", "passed"}:
+            if status in {"exempt", "passed"} and code not in remedial_99_counted:
+                remedial_99_counted.add(code)
                 remedial_99_hours += credits
                 if status == "exempt":
                     exempt_hours += credits
@@ -151,7 +153,7 @@ def compute_academic_standing(
             continue
         if status in {"withdrawn", "incomplete", "unknown"}:
             if code not in latest_by_code:
-                latest_by_code[code] = {"credits": credits, "grade": grade, "status": status, "term": row.get("term", "")}
+                latest_by_code[code] = {"name": name, "credits": credits, "grade": grade, "status": status, "term": row.get("term", "")}
             excluded_breakdown.append({
                 "code": code, "name": name, "credits": credits, "grade": grade or status,
                 "category": status, "article": 13 if status == "withdrawn" else 14,
@@ -169,7 +171,7 @@ def compute_academic_standing(
                 "reason_ar": f"محاولة سابقة مُعادة ({prev['grade']} في {prev['term']}) — استُبدلت بالعلامة الأحدث ({grade}) وفق المادة 12.",
                 "reason_en": f"Superseded repeat attempt ({prev['grade']} in {prev['term']}) — replaced by latest grade ({grade}) per Art. 12.",
             })
-        latest_by_code[code] = {"credits": credits, "grade": grade, "status": status, "term": row.get("term", "")}
+        latest_by_code[code] = {"name": name, "credits": credits, "grade": grade, "status": status, "term": row.get("term", "")}
 
     gpa_credits = 0
     gpa_points = 0.0
@@ -200,6 +202,16 @@ def compute_academic_standing(
         if g == "P":
             passed_plan_hours += cr
             passed_grades[code] = "P"
+            excluded_breakdown.append({
+                "code": code,
+                "name": info.get("name", code),
+                "credits": cr,
+                "grade": "P",
+                "category": "pass_no_gpa",
+                "article": 15,
+                "reason_ar": "مادة ناجح (P) / معادلة بدون نقاط — تُحسب في الساعات المقطوعة وتُستبعد من المعدل التراكمي.",
+                "reason_en": "Pass (P) / non-graded transfer credit — counts toward completed hours, excluded from GPA.",
+            })
             continue
         if g in points_map:
             gpa_credits += cr

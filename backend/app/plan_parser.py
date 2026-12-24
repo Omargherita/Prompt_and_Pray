@@ -663,7 +663,9 @@ def _extract_image_with_local_ocr(
         m_gpa = re.search(r"\b([0-4]\.\d{2})\b", joined)
         if m_gpa and not re.search(r"202\d-\d", joined):
             printed_gpa = float(m_gpa.group(1))
-            nums = [int(n) for n in re.findall(r"\b(\d{2,3})\b", joined) if 0 < int(n) <= 200]
+            # Remove the matched GPA substring so its fractional digits (e.g. ".50") are not misread as hours
+            without_gpa = joined[: m_gpa.start()] + " " + joined[m_gpa.end() :]
+            nums = [int(n) for n in re.findall(r"\b(\d{2,3})\b", without_gpa) if 0 < int(n) <= 200]
             if nums:
                 printed_hours = nums[0]
             continue
@@ -672,7 +674,7 @@ def _extract_image_with_local_ocr(
         raw_code = ""
         code_conf = 0.0
         for _, _, t, c in row:
-            tc = t.replace(" ", "")
+            tc = t.strip(" |[](){}:;.,-_").replace(" ", "")
             digit_ratio = sum(ch.isdigit() or ch in "OoIl" for ch in tc) / max(1, len(tc))
             if 8 <= len(tc) <= 12 and digit_ratio >= 0.85:
                 raw_code = tc
