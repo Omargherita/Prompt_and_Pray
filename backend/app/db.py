@@ -316,18 +316,48 @@ ALLOWED_SEMESTER_TYPES = {"first", "second", "summer"}
 
 
 ALLOWED_AI_MODES = {"local_binary", "cli_agent", "gemini", "claude", "codex"}
-ALLOWED_CLI_BINARIES = {"codex", "gemini", "claude"}
+ALLOWED_CLI_BINARIES = {"codex", "gemini", "claude", "t3", "t3-code", "agy", "opencode", "aider"}
+CLI_BINARY_ORDER = ("t3", "agy", "codex", "gemini", "claude", "opencode", "t3-code", "aider")
+
+
+def detect_installed_cli_binaries() -> list[dict[str, Any]]:
+    """Probe PATH (plus ~/.local/bin and /usr/local/bin) for supported local CLI agents."""
+    import os
+    import shutil
+    from pathlib import Path
+
+    extra_dirs = [
+        str(Path.home() / ".local" / "bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+    ]
+    current_path = os.environ.get("PATH", "")
+    search_path = os.pathsep.join([p for p in [current_path, *extra_dirs] if p])
+
+    detected: list[dict[str, Any]] = []
+    for name in CLI_BINARY_ORDER:
+        resolved = shutil.which(name, path=search_path)
+        detected.append({
+            "name": name,
+            "installed": bool(resolved),
+            "path": resolved or "",
+        })
+    return detected
 
 
 def get_ai_settings(conn: sqlite3.Connection, *, include_secret: bool = False) -> dict[str, Any]:
     """Read Admin-configured AI provider/CLI agent settings (decrypting key only when requested internally)."""
     from .security import decrypt_secret
 
+    detected = detect_installed_cli_binaries()
+    first_installed = next((d["name"] for d in detected if d["installed"]), "codex")
+
     row = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
     if not row:
         base = {
             "mode": settings.AI_MODE if settings.AI_MODE in ALLOWED_AI_MODES else "local_binary",
-            "cli_binary": "codex",
+            "cli_binary": first_installed,
+            "detected_cli_binaries": detected,
             "model": settings.GEMINI_MODEL if settings.AI_MODE == "gemini" else settings.OPENAI_COMPAT_MODEL,
             "base_url": settings.OPENAI_COMPAT_BASE_URL,
             "has_api_key": bool(settings.GEMINI_API_KEY or settings.OPENAI_COMPAT_API_KEY),
@@ -344,6 +374,7 @@ def get_ai_settings(conn: sqlite3.Connection, *, include_secret: bool = False) -
     out: dict[str, Any] = {
         "mode": row["mode"],
         "cli_binary": row["cli_binary"],
+        "detected_cli_binaries": detected,
         "model": row["model"] or "",
         "base_url": row["base_url"] or "",
         "has_api_key": bool(plain),
