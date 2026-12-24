@@ -64,13 +64,13 @@ class Settings:
         if o.strip()
     ]
 
-    # Always defaults to 100% offline local binary pipeline (NO Ollama, NO cloud APIs)
-    AI_MODE: str = os.getenv("AI_MODE", "local_binary").strip().lower()
+    # Default to local CLI agent (falls back gracefully to deterministic local engine if unavailable)
+    AI_MODE: str = os.getenv("AI_MODE", "cli_agent").strip().lower()
     OPENAI_COMPAT_BASE_URL: str = os.getenv("OPENAI_COMPAT_BASE_URL", "").strip()
     OPENAI_COMPAT_API_KEY: str = os.getenv("OPENAI_COMPAT_API_KEY", "").strip()
     OPENAI_COMPAT_MODEL: str = os.getenv("OPENAI_COMPAT_MODEL", "").strip()
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 
     @property
     def jwt_secret(self) -> str:

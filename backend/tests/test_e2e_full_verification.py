@@ -24,6 +24,7 @@ def e2e_client():
 
         from app import config, main, seed
         config.settings.ENABLE_DEMO_ACCOUNTS = True
+        config.settings.AI_MODE = "local_binary"
 
         config.settings.DB_PATH = tmp / "e2e_test.db"
         config.settings.UPLOAD_DIR = tmp / "uploads"

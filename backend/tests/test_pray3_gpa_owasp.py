@@ -22,6 +22,7 @@ def test_client():
 
         from app import config, seed, main
         config.settings.ENABLE_DEMO_ACCOUNTS = True
+        config.settings.AI_MODE = "local_binary"
         config.settings.DB_PATH = tmp / "pray3_test.db"
         config.settings.UPLOAD_DIR = tmp / "uploads"
         config.settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
