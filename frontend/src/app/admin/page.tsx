@@ -115,12 +115,12 @@ export default function AdminPage() {
       <Navbar user={user} />
       <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold">{lang === "ar" ? "لوحة مشرف التسجيل" : "Registration Admin Dashboard"}</h2>
+          <div className="workspace-title">
+            <h2 className="text-xl font-bold">{lang === "ar" ? "لوحة مشرف التسجيل" : "Registration administration"}</h2>
             <p className="text-xs text-[var(--ink-muted)]">
               {lang === "ar"
-                ? "إدارة ملفات المعرفة العالمية (تحقق من المرحلتين: Magic Bytes + تصنيف المحتوى)، تقييمات المرشدين، وسجل حجب الخصوصية."
-                : "Manage Global KB uploads (2-stage validation: magic bytes + content classifier), advisor ratings, and PII-stripped outbound AI logs."}
+                ? "اختر مجموعة البيانات قبل رفع الملفات، ثم راجع تقييمات الإرشاد وسجل الخصوصية."
+                : "Choose a dataset before uploading files. Review advisor feedback and privacy checks below."}
             </p>
           </div>
           <form onSubmit={createDataset} className="max-w-full flex flex-wrap items-center gap-2">
@@ -140,7 +140,7 @@ export default function AdminPage() {
         {/* Datasets & 2-stage uploads */}
         <section className="card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-sm font-bold">{lang === "ar" ? "قواعد المعرفة العالمية" : "Global Knowledge Base Datasets"}</h3>
+            <h3 className="text-sm font-bold">{lang === "ar" ? "بيانات التسجيل" : "Registration datasets"}</h3>
             <select
               className="input-field"
               value={selectedDs}
@@ -165,7 +165,7 @@ export default function AdminPage() {
                 <div className="flex flex-wrap items-center justify-between">
                   <span className="font-semibold">{lang === "ar" ? d.label_ar : d.label_en}</span>
                   {d.is_default ? (
-                    <span className="rounded bg-[var(--ok-soft)] px-2 py-0.5 text-[10px] text-[var(--ok)]">Default</span>
+                    <span className="rounded bg-[var(--ok-soft)] px-2 py-0.5 text-[10px] text-[var(--ok)]">{lang === "ar" ? "افتراضي" : "Default"}</span>
                   ) : (
                     <button
                       type="button"
@@ -175,15 +175,15 @@ export default function AdminPage() {
                       }}
                       className="text-[11px] underline text-[var(--ink-secondary)]"
                     >
-                      Set default
+                      {lang === "ar" ? "تعيين كافتراضي" : "Set default"}
                     </button>
                   )}
                 </div>
                 <div className="text-[var(--ink-muted)] flex flex-wrap gap-3">
-                  <span>Courses: <Bidi>{d.course_count}</Bidi></span>
-                  <span>Sections: <Bidi>{d.section_count}</Bidi></span>
-                  <span>Articles: <Bidi>{d.article_count}</Bidi></span>
-                  <span>Seats col: {d.has_seats ? "Yes" : "No"}</span>
+                  <span>{lang === "ar" ? "المواد" : "Courses"} <Bidi>{d.course_count}</Bidi></span>
+                  <span>{lang === "ar" ? "الشعب" : "Sections"} <Bidi>{d.section_count}</Bidi></span>
+                  <span>{lang === "ar" ? "مواد الدليل" : "Articles"} <Bidi>{d.article_count}</Bidi></span>
+                  <span>{lang === "ar" ? "المقاعد" : "Seats"} {d.has_seats ? (lang === "ar" ? "متوفرة" : "included") : (lang === "ar" ? "غير محددة" : "unknown")}</span>
                 </div>
               </div>
             ))}
@@ -204,11 +204,11 @@ export default function AdminPage() {
                     : lang === "ar" ? "رفع دليل التسجيل (guide.md)" : "Upload Guide (Markdown)"}
                 </span>
                 <span className="text-[11px] text-[var(--ink-muted)]">
-                  Magic bytes → Stage 2 Classifier
+                  {lang === "ar" ? "اختر ملفًا للتحقق منه" : "Choose a file to validate"}
                 </span>
                 <input
                   type="file"
-                  className="hidden"
+                  className="sr-only"
                   onChange={(e) => {
                     handleUpload(slot, e.target.files?.[0] || null);
                     e.target.value = "";
@@ -235,7 +235,7 @@ export default function AdminPage() {
         {/* Advisor Ratings & Student Written Feedback */}
         <section className="card p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between">
-            <h3 className="text-sm font-bold">{lang === "ar" ? "تقييمات جلسات الإرشاد والملاحظات" : "Advisor Ratings & Written Feedback"}</h3>
+            <h3 className="text-sm font-bold">{lang === "ar" ? "تقييمات جلسات الإرشاد والملاحظات" : "Advisor feedback"}</h3>
             {ratingAvg !== null && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--warn-soft)] px-3 py-1 text-xs font-semibold text-[var(--warn)]">
                 <Star className="w-3.5 h-3.5 fill-current" /> {ratingAvg} / 5
@@ -261,24 +261,24 @@ export default function AdminPage() {
           )}
         </section>
 
-        {/* Outbound AI PII-Stripping Audit Log */}
+        {/* Privacy checks */}
         <section className="card p-5 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[var(--ok)]" />
             <h3 className="text-sm font-bold">
-              {lang === "ar" ? "سجل حجب البيانات الشخصية قبل الذكاء الاصطناعي" : "Outbound AI PII-Stripping Audit Log"}
+              {lang === "ar" ? "سجل حجب البيانات الشخصية قبل الذكاء الاصطناعي" : "Privacy checks"}
             </h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
                 <tr>
-                  <th className="p-2 text-start">ID</th>
-                  <th className="p-2 text-start">Purpose</th>
-                  <th className="p-2 text-start">Provider</th>
-                  <th className="p-2 text-start">Stripped Fields</th>
-                  <th className="p-2 text-start">Leak Check</th>
-                  <th className="p-2 text-start">Redacted Payload Preview</th>
+                  <th className="p-2 text-start">{lang === "ar" ? "الرقم" : "ID"}</th>
+                  <th className="p-2 text-start">{lang === "ar" ? "الغرض" : "Purpose"}</th>
+                  <th className="p-2 text-start">{lang === "ar" ? "المزوّد" : "Provider"}</th>
+                  <th className="p-2 text-start">{lang === "ar" ? "الحقول المحجوبة" : "Stripped Fields"}</th>
+                  <th className="p-2 text-start">{lang === "ar" ? "فحص الخصوصية" : "Leak Check"}</th>
+                  <th className="p-2 text-start">{lang === "ar" ? "النص بعد الحجب" : "Redacted Payload Preview"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
@@ -290,9 +290,9 @@ export default function AdminPage() {
                     <td className="p-2">{l.pii_fields_stripped.join(", ") || "none"}</td>
                     <td className="p-2">
                       {l.leak_check_passed ? (
-                        <span className="text-[var(--ok)] font-semibold">PASS</span>
+                        <span className="text-[var(--ok)] font-semibold">{lang === "ar" ? "سليم" : "Passed"}</span>
                       ) : (
-                        <span className="text-[var(--danger)] font-semibold">FAIL</span>
+                        <span className="text-[var(--danger)] font-semibold">{lang === "ar" ? "للمراجعة" : "Review"}</span>
                       )}
                     </td>
                     <td className="p-2 max-w-md truncate text-[var(--ink-muted)]" dir="ltr">
