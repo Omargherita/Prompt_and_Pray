@@ -616,6 +616,137 @@ def test_admin_catalog_and_timetable_preview_and_edit(client: TestClient):
     assert sec["name"] == "Programming 1"
     assert sec["credits"] == 3
 
+    # Bidi control marks & Arabic-Indic digits are normalized on PUT catalog & timetable
+    r_bidi_cat = client.put(
+        f"/api/admin/datasets/{ds_id}/catalog",
+        json={
+            "courses": [
+                {
+                    "code": "\u2066١٩١٠٠١١١٠٠\u2069",
+                    "name": "Programming 1",
+                    "credits": 3,
+                    "prerequisites": "\u200e١٩١٠٠١١٠٩٩\u200f",
+                    "equivalent_codes": "\u202a١٥١٠٠١١٠٠\u202c",
+                }
+            ]
+        },
+        headers=adm,
+    )
+    assert r_bidi_cat.status_code == 200, r_bidi_cat.text
+    c0 = r_bidi_cat.json()["courses"][0]
+    assert c0["code"] == "1910011100"
+    assert c0["prerequisites"] == "1910011099"
+    assert c0["equivalent_codes"] == "151001100"
+
+    r_bidi_tt = client.put(
+        f"/api/admin/datasets/{ds_id}/timetable",
+        json={
+            "sections": [
+                {
+                    "course_code": "\u200f١٩١٠٠١١١٠٠\u200e",
+                    "section_no": "\u2066٢\u2069",
+                    "days": "Sun Tue",
+                    "start_time": "\u200e٠٩:٣٠\u200f",
+                    "end_time": "\u200e١٠:٣٠\u200f",
+                }
+            ]
+        },
+        headers=adm,
+    )
+    assert r_bidi_tt.status_code == 200, r_bidi_tt.text
+    s0 = r_bidi_tt.json()["sections"][0]
+    assert s0["course_code"] == "1910011100"
+    assert s0["section_no"] == "2"
+    assert s0["start_time"] == "09:30"
+    assert s0["end_time"] == "10:30"
+
+    # POST /api/admin/ai-models (admin-only, curated fallback + validation)
+    assert client.post("/api/admin/ai-models", json={"mode": "gemini"}, headers=sara).status_code == 403
+    r_m_bad = client.post("/api/admin/ai-models", json={"mode": "ollama"}, headers=adm)
+    assert r_m_bad.status_code == 400
+    _assert_bilingual(r_m_bad.json()["detail"], expected_code="invalid_ai_mode")
+
+    for payload, exp_provider in [
+        ({"mode": "gemini"}, "gemini"),
+        ({"mode": "claude"}, "claude"),
+        ({"mode": "codex"}, "codex"),
+        ({"mode": "cli_agent", "cli_binary": "t3"}, "cli_agent:t3"),
+        ({"mode": "local_binary"}, "local_binary"),
+    ]:
+        rm = client.post("/api/admin/ai-models", json=payload, headers=adm)
+        assert rm.status_code == 200, rm.text
+        md = rm.json()
+        assert md["provider"] == exp_provider
+        assert md["source"] in {"live", "fallback"}
+        assert isinstance(md["models"], list) and len(md["models"]) >= 1
+        assert all("id" in x and "label" in x for x in md["models"])
+
+
+def test_multiturn_schedule_chat_and_configured_ai_invocation(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    adm = _login(client, "admin@northfield.edu", "Admin123!")
+    sara = _login(client, "sara@northfield.edu", "Student123!")
+
+    # 1) Multi-turn history refinement (turn 1: 15 cr no 8 AM -> turn 2: refine to 12 cr, allow 8 AM)
+    r_mt = client.post(
+        "/api/student/build-schedule",
+        json={
+            "prompt": "طيب خلّيها 12 ساعة وعادي محاضرات الساعة 8",
+            "lang": "ar",
+            "history": [
+                {"role": "user", "text": "بدي أسجل 15 ساعة هالفصل وما بدي محاضرات الساعة 8"},
+                {"role": "assistant", "text": "جهزتلك خيارات لـ 15 ساعة."},
+            ],
+        },
+        headers=sara,
+    )
+    assert r_mt.status_code == 200, r_mt.text
+    d_mt = r_mt.json()
+    assert d_mt["intent"]["conditions"]["target_credits"] == 12
+    assert d_mt["intent"]["conditions"]["no_start_before_min"] is None
+    assert d_mt["assistant_reply_ar"].strip() and d_mt["assistant_reply_en"].strip()
+    assert d_mt["ai_provider_used"] == "local_binary"
+    assert d_mt["used_configured_ai"] is False
+
+    # 2) Configured external AI is actually invoked on PII-stripped prompt when enabled
+    r_cfg = client.put(
+        "/api/admin/ai-config",
+        json={"mode": "gemini", "model": "gemini-2.5-flash", "api_key": "sk-live-test-1234"},
+        headers=adm,
+    )
+    assert r_cfg.status_code == 200
+
+    import app.ai_gateway as gw
+
+    captured: dict = {}
+
+    def _fake_invoke(conn, *, student, purpose, prompt_text, system_prompt=""):
+        captured["purpose"] = purpose
+        captured["prompt_text"] = prompt_text
+        return {
+            "used_external": True,
+            "provider": "gemini",
+            "text": '{"reply_ar": "رتّبتلك جدول بـ 12 ساعة وبأقل أيام دوام ممكنة!", "reply_en": "Built a 12-credit schedule with minimal campus days!"}',
+            "outbound_ai_log_id": 1,
+        }
+
+    monkeypatch.setattr(gw, "invoke_configured_ai_text", _fake_invoke)
+    r_ai = client.post(
+        "/api/student/build-schedule",
+        json={"prompt": "بدي 12 ساعة بأقل أيام دوام", "lang": "ar", "history": []},
+        headers=sara,
+    )
+    assert r_ai.status_code == 200, r_ai.text
+    d_ai = r_ai.json()
+    assert d_ai["used_configured_ai"] is True
+    assert d_ai["ai_provider_used"] == "gemini"
+    assert "أقل أيام دوام" in d_ai["assistant_reply_ar"]
+    assert "minimal campus days" in d_ai["assistant_reply_en"]
+    assert captured["purpose"] == "schedule_chat_reply"
+    assert "sara@northfield.edu" not in captured["prompt_text"]
+    assert "سارة" not in captured["prompt_text"]
+
+
+
 
 
 

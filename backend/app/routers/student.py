@@ -9,7 +9,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..ai_gateway import build_grounded_explanation, parse_student_request_local, strip_pii_and_log
+from ..ai_gateway import (
+    build_conversational_schedule_reply,
+    build_grounded_explanation,
+    parse_student_request_local,
+    strip_pii_and_log,
+)
 from ..arabic import normalize_arabic, normalize_digits, normalize_grade
 from ..config import settings
 from ..db import db_session, log_audit, utc_now
@@ -217,9 +222,15 @@ class ConfirmPlanRequest(BaseModel):
     courses: list[ConfirmCourseItem]
 
 
+class ScheduleChatTurn(BaseModel):
+    role: str = "user"
+    text: str = ""
+
+
 class ScheduleRequest(BaseModel):
     prompt: str = Field(min_length=1)
     lang: str = "ar"
+    history: list[ScheduleChatTurn] = Field(default_factory=list)
 
 
 class WhatIfRequest(BaseModel):
@@ -719,12 +730,14 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             (student["id"],),
         ).fetchone() is not None
 
+        history_dicts = [h.model_dump() for h in body.history]
         intent = parse_student_request_local(
             conn=conn,
             student=student,
             request_text=body.prompt,
             catalog_courses=courses,
             has_approved_overload_review=approved_overload,
+            history=history_dicts,
         )
         eligibility = evaluate_course_eligibility(
             courses=courses,
@@ -746,6 +759,16 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             sched["citations"] = _ensure_verified_citations(sched.get("citations") or [], articles)
         explanations = build_grounded_explanation(
             lang=body.lang, intent=intent, result=result, standing=standing
+        )
+        chat_reply = build_conversational_schedule_reply(
+            conn,
+            student=student,
+            lang=body.lang,
+            prompt=body.prompt,
+            history=history_dicts,
+            intent=intent,
+            result=result,
+            standing=standing,
         )
 
         cur = conn.execute(
@@ -769,6 +792,7 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             "intent": intent,
             "standing": standing,
             "explanations": explanations,
+            **chat_reply,
             **result,
         }
 
