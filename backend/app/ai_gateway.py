@@ -11,7 +11,7 @@ import httpx
 
 from .arabic import detect_prompt_injection, detect_style_and_dialect, normalize_arabic, normalize_digits
 from .config import settings
-from .db import ALLOWED_CLI_BINARIES, get_ai_settings, utc_now
+from .db import ALLOWED_CLI_BINARIES, detect_installed_cli_binaries, get_ai_settings, utc_now
 
 _DAY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Sun", re.compile(r"\b(sun|sunday)\b|الاحد|احد", re.I)),
@@ -255,17 +255,26 @@ def invoke_configured_ai_text(
         binary = cfg["cli_binary"]
         if binary not in ALLOWED_CLI_BINARIES:
             return {"used_external": False, "provider": "local_binary", "text": "", "outbound_ai_log_id": ai_log_id}
-        resolved = shutil.which(binary)
+        detected_map = {item["name"]: item for item in detect_installed_cli_binaries()}
+        resolved = (detected_map.get(binary) or {}).get("path") or shutil.which(binary)
         if not resolved:
             return {"used_external": False, "provider": f"cli_agent:{binary}", "text": "", "outbound_ai_log_id": ai_log_id}
         cmd_map = {
             "codex": [resolved, "exec", full_prompt],
             "gemini": [resolved, "-p", full_prompt],
             "claude": [resolved, "-p", full_prompt],
+            "t3": [resolved, "-p", full_prompt],
+            "t3-code": [resolved, "-p", full_prompt],
+            "agy": [resolved, "-p", full_prompt],
+            "opencode": [resolved, "run", full_prompt],
+            "aider": [resolved, "--message", full_prompt, "--yes-always", "--no-git"],
         }
+        cmd = cmd_map.get(binary)
+        if not cmd:
+            return {"used_external": False, "provider": f"cli_agent:{binary}", "text": "", "outbound_ai_log_id": ai_log_id}
         try:
             proc = subprocess.run(
-                cmd_map[binary],
+                cmd,
                 shell=False,
                 capture_output=True,
                 text=True,
