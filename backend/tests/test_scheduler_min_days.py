@@ -88,3 +88,39 @@ def test_data_loader_strips_rtl_bidi_marks_and_normalizes_arabic_digits_in_codes
     assert tt_rows[0]["start_min"] == 540
     assert tt_rows[0]["end_min"] == 630
     assert tt_rows[0]["term"] == "2026-2"
+
+
+def test_rules_matches_equivalent_code_and_strips_bidi_without_double_counting():
+    """Passing a course with an equivalent_code (مك) & RTL bidi marks unlocks prerequisites without double-counting credits."""
+    from app.rules import compute_academic_standing, evaluate_course_eligibility
+
+    plan_courses = [
+        {
+            "raw_code": "\u200f١٥١٠٠٣٢٦٠\u200e",
+            "catalog_code": "",
+            "equivalent_code": "\u200f٢٠١٠٠٣١٢٦٠\u200e",
+            "name": "اساسيات هندسة البرمجيات",
+            "credits": 3,
+            "grade": "A",
+            "status": "passed",
+            "term": "2025-2",
+            "bucket": "faculty",
+            "include_in_kb": 1,
+        }
+    ]
+    standing = compute_academic_standing(plan_courses, grading_scale="jordan_4_0")
+    assert standing["completed_hours"] == 3  # NO double counting!
+    assert standing["passed_grades"]["151003260"] == "A"
+    assert standing["passed_grades"]["2010031260"] == "A"
+
+    catalog = [
+        {"code": "2010031260", "name": "Software Eng", "credits": 3, "category": "faculty", "prerequisites": "", "corequisites": ""},
+        {"code": "1910011400", "name": "Advanced SE", "credits": 3, "category": "required", "prerequisites": "2010031260", "corequisites": ""},
+    ]
+    sections = [
+        {"code": "1910011400", "name": "Advanced SE", "section": "1", "days": "Mon Wed", "start_time": "10:00", "end_time": "11:30", "start_min": 600, "end_min": 690, "seats_known": 0, "term": "2026-2"},
+    ]
+    elig = {e["code"]: e for e in evaluate_course_eligibility(courses=catalog, sections=sections, standing=standing, articles_by_num={})}
+    assert elig["2010031260"]["status"] == "completed"
+    assert elig["1910011400"]["status"] == "allowed"
+

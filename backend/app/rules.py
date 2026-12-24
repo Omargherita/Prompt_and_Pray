@@ -10,9 +10,18 @@ from .arabic import (
     REPEATABLE_GRADES,
     is_remedial_99,
     normalize_arabic,
+    normalize_digits,
     parse_term_key,
 )
 from .data_loader import find_same_name_different_code
+
+_BIDI_MARKS_RE = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def _clean_course_code(val: str | None) -> str:
+    if not val:
+        return ""
+    return normalize_digits(_BIDI_MARKS_RE.sub("", str(val))).strip()
 
 DAY_ORDER = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
 DAY_ALIASES = {
@@ -92,13 +101,20 @@ def compute_academic_standing(
     retaking_failed_codes: set[str] = set()
     attempts_history: dict[str, list[dict[str, Any]]] = {}
     excluded_breakdown: list[dict[str, Any]] = []
+    alias_map: dict[str, set[str]] = {}
 
     for _, row in ordered:
         if not row.get("include_in_kb", 1):
             continue
-        code = (row.get("catalog_code") or row.get("raw_code") or "").strip()
+        cat_code = _clean_course_code(row.get("catalog_code"))
+        raw_code = _clean_course_code(row.get("raw_code"))
+        eq_code = _clean_course_code(row.get("equivalent_code"))
+        code = cat_code or raw_code
         if not code:
             continue
+        for alt in (cat_code, raw_code, eq_code):
+            if alt and alt != code:
+                alias_map.setdefault(code, set()).add(alt)
         name = str(row.get("name") or "")
         bucket = str(row.get("bucket") or "")
         status = row.get("status", "unknown")
@@ -206,6 +222,8 @@ def compute_academic_standing(
         if g == "P":
             passed_plan_hours += cr
             passed_grades[code] = "P"
+            for alt in alias_map.get(code, ()):
+                passed_grades.setdefault(alt, "P")
             excluded_breakdown.append({
                 "code": code,
                 "name": info.get("name", code),
@@ -223,8 +241,15 @@ def compute_academic_standing(
             if g in PASSING_GRADES and st == "passed":
                 passed_plan_hours += cr
                 passed_grades[code] = g
+                for alt in alias_map.get(code, ()):
+                    passed_grades.setdefault(alt, g)
             else:
                 failed_codes.add(code)
+
+    # Propagate equivalent/raw aliases for currently in-progress courses too (no double-counting of hours)
+    for ip_code in list(in_progress_codes):
+        for alt in alias_map.get(ip_code, ()):
+            in_progress_codes.add(alt)
 
     gpa = round(gpa_points / gpa_credits, 2) if gpa_credits > 0 else 0.0
     gpa_raw = (gpa_points / gpa_credits) if gpa_credits > 0 else 0.0
