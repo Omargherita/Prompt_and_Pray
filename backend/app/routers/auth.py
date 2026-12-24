@@ -73,6 +73,8 @@ def login(body: LoginRequest, request: Request, response: Response):
 @router.post("/register", status_code=201)
 def register(body: RegisterRequest, response: Response):
     email = body.email.strip().lower()
+    if email in settings.DEMO_ACCOUNT_EMAILS:
+        raise HTTPException(status_code=409, detail="Email reserved for demo accounts")
     with db_session() as conn:
         exists = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
         if exists:

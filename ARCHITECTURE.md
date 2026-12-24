@@ -88,3 +88,24 @@ running LAN host. Reinstall dependencies before repeating on another host.
 An offline detect-secrets scan of tracked sources and reachable Git blobs
 found demo credentials, test values, a configuration placeholder and package
 integrity hashes. No live key was identified. Repeat the scan before release.
+
+## 6. Application wiring audit (#38)
+
+| Workflow | Data path and boundaries |
+|---|---|
+| Login, registration, logout | Auth routes use users, scrypt, JWT cookies and revoked token IDs. Language selection also uses browser storage. |
+| Course plan | Upload validation checks content and file slot. Local parsing produces pending rows and a masked preview. Confirmation writes reviewed courses. Deletion changes plan state. |
+| Eligibility and scheduling | The confirmed plan, dataset courses, sections and guide articles feed deterministic rules and schedule search. Generated schedules are recorded in student_schedules. What-if analysis is a read-only simulation. |
+| Guide | Local query expansion and FTS/vector retrieval select guide text. Quotes come from article bodies. A fixed refusal is intentional for unsupported questions. |
+| Advising | Chat sessions and consent are stored in SQLite. REST saves messages before WebSocket broadcast. Polling refreshes status. Ratings and overload decisions are separate writes. |
+| Administration | File ingestion, dataset selection, ratings and redacted log views query FastAPI. The OWASP inventory describes configured controls, not a live compliance test. |
+
+Production startup skips all demo users and plans. The optional Jude image benchmark
+uses a hand-entered fixture in seed.py. This does not exercise OCR. Student uploads
+use the parser. The demo roster uses fixed descriptions and public credentials.
+The UI defaults to hiding it and the backend separately enforces access.
+The course dataset and guide still require local source files. The HU coverage
+limits in backend/tests/HU_AUDIT.md remain relevant. Do not infer production
+approval from test results. Enforce network restrictions at the ingress for both
+HTTP and WebSockets, configure TLS, secure cookies and HSTS, and provision real
+staff before handling student records.
