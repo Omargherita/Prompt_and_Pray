@@ -151,6 +151,8 @@ export interface StudyPlan {
   standing: string;
   questions: string[];
   warnings: string[];
+  warnings_ar?: string[];
+  questions_ar?: string[];
   bucket_summary: Record<string, { required: number; completed: number }>;
   injection_flags: string[];
   courses: PlanCourse[];

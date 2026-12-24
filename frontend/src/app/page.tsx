@@ -1,16 +1,142 @@
-import Login from "./Login";
+"use client";
 
-// Keep synthetic logins out of client chunks and prerendered props unless explicitly enabled.
-const DEMO_USERS = [
-  { labelAr: "مشرف التسجيل", labelEn: "Registration Admin", role: "roleAdmin", email: "admin@northfield.edu", pw: "Admin123!", noteAr: "إدارة البيانات", note: "Datasets" },
-  { labelAr: "مرشد أكاديمي", labelEn: "Academic advisor", role: "roleAdvisor", email: "advisor@northfield.edu", pw: "Advisor123!", noteAr: "جلسات الإرشاد", note: "Sessions" },
-  { labelAr: "سارة محمود (s1001)", labelEn: "Sara Mahmoud (s1001)", role: "roleStudent", email: "sara@northfield.edu", pw: "Student123!", noteAr: "معدل 2.87", note: "GPA 2.87" },
-  { labelAr: "ليث عمران (s1002)", labelEn: "Laith Omran (s1002)", role: "roleStudent", email: "laith@northfield.edu", pw: "Student123!", noteAr: "معدل 3.45", note: "GPA 3.45" },
-  { labelAr: "جود رامي (s1003 إنذار)", labelEn: "Jude Rami (s1003 Probation)", role: "roleStudent", email: "jude@northfield.edu", pw: "Student123!", noteAr: "إنذار أكاديمي", note: "Max 12 credits" },
-  { labelAr: "ريم خالد (التقرير البديل)", labelEn: "Reem Khaled (report-sample)", role: "roleStudent", email: "reem@northfield.edu", pw: "Student123!", noteAr: "معدل 2.83", note: "GPA 2.83" },
-] as const;
+import React, { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Campus } from "@/components/Campus";
+import { Navbar } from "@/components/Navbar";
+import { apiFetch, errorText } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import type { User } from "@/lib/types";
 
 export default function HomePage() {
-  const demo = process.env.NEXT_PUBLIC_ENABLE_DEMO_ACCOUNTS === "true";
-  return <Login accounts={demo ? DEMO_USERS : []} />;
+  const { lang, t } = useI18n();
+  const router = useRouter();
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [universityId, setUniversityId] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const goByRole = (u: User) => {
+    if (u.role === "admin") router.push("/admin");
+    else if (u.role === "advisor") router.push("/advisor");
+    else router.push("/student");
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const endpoint =
+        mode === "login" ? "/api/auth/login" : "/api/auth/register";
+      const payload =
+        mode === "login"
+          ? { email, password }
+          : {
+              email,
+              password,
+              full_name: fullName,
+              university_id: universityId,
+              preferred_lang: lang,
+            };
+      const res = await apiFetch<{ user: User }>(endpoint, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      goByRole(res.user);
+    } catch (err) {
+      setError(errorText(err, lang));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const ar = lang === "ar",
+    register = mode === "register";
+  return (
+    <>
+      <Navbar user={null} />
+      <main className="wrap welcome">
+        <div className="entry">
+          <section className="poster">
+            <div>
+              <h1>
+                {ar ? "فصلك الدراسي يبدأ هنا" : "Your semester starts here"}
+              </h1>
+              <p>{t("appTagline")}</p>
+            </div>
+            <Campus />
+          </section>
+          <section className="access stack">
+            <h2>{register ? t("register") : t("login")}</h2>
+            <form className="stack" onSubmit={handleSubmit}>
+              {register && (
+                <>
+                  <label>
+                    {t("fullName")}
+                    <input
+                      required
+                      minLength={2}
+                      autoComplete="name"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {t("universityId")}
+                    <input
+                      dir="ltr"
+                      value={universityId}
+                      onChange={(e) => setUniversityId(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+              <label>
+                {t("email")}
+                <input
+                  type="email"
+                  autoComplete="username"
+                  dir="ltr"
+                  required
+                  placeholder="name@hu.edu.jo"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </label>
+              <label>
+                {t("password")}
+                <input
+                  dir="ltr"
+                  type="password"
+                  required
+                  minLength={register ? 6 : undefined}
+                  autoComplete={register ? "new-password" : "current-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              {error && <p role="alert">{error}</p>}
+              <button className="primary" disabled={loading}>
+                {loading ? "…" : register ? t("register") : t("login")}
+              </button>
+            </form>
+            <button
+              className="plain"
+              onClick={() => {
+                setError("");
+                setMode(register ? "login" : "register");
+              }}
+            >
+              {register ? t("login") : t("register")}
+            </button>
+            <small>{t("advisoryNotice")}</small>
+          </section>
+        </div>
+      </main>
+    </>
+  );
 }

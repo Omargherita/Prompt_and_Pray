@@ -1,84 +1,64 @@
 "use client";
-
-import React from "react";
-import { useRouter } from "next/navigation";
-import { Globe, LogOut, ShieldCheck } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { Languages, LogOut } from "lucide-react";
+import { useState } from "react";
 import { useI18n } from "@/lib/i18n";
+import { apiFetch } from "@/lib/api";
 import type { User } from "@/lib/types";
 
 export function Navbar({ user }: { user: User | null }) {
-  const { lang, toggleLang, t } = useI18n();
-  const router = useRouter();
-
-  const handleLogout = async () => {
+  const { lang, t, toggleLang } = useI18n();
+  const [error, setError] = useState(false);
+  async function signOut() {
     try {
       await apiFetch("/api/auth/logout", { method: "POST" });
+      location.replace("/");
     } catch {
-      // ignore
+      setError(true);
     }
-    router.push("/");
-  };
-
-  const roleLabel =
-    user?.role === "admin"
-      ? t("roleAdmin")
-      : user?.role === "advisor"
-      ? t("roleAdvisor")
-      : t("roleStudent");
-
+  }
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] font-bold text-sm">
-            <span className="text-[11px] font-extrabold tracking-tight" aria-hidden="true">HU</span>
-          </div>
-          <div className="min-w-0">
-            <h1 className="truncate text-sm sm:text-base font-bold text-[var(--ink)]">
-              <span className="hidden sm:inline">{t("appName")}</span>
-              <span className="sm:hidden">{lang === "ar" ? "مرشد التسجيل" : "Registration"}</span>
-            </h1>
-            <div className="text-[11px] leading-tight text-[var(--ink-muted)]">{t("universityName")}</div>
-            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-[var(--ok)]">
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{t("offlineBadge")}</span>
-            </div>
+    <header className="mast">
+      <div className="wrap row">
+        <div className="brand">
+          <svg viewBox="0 0 52 56" width="48" height="52" aria-hidden="true">
+            <path fill="currentColor" d="M3 3h46v29q0 12-23 22Q3 44 3 32Z" />
+            <g stroke="white" fill="none" strokeWidth="3">
+              <path d="M13 35V14m11 0v21M13 25h11m6-11v16q0 9 10 1V14" />
+              <path stroke="#ffd493" d="M11 9h31" />
+            </g>
+          </svg>
+          <div>
+            <strong>{t("universityName")}</strong>
+            <small>
+              {lang === "ar" ? "الإرشاد والتسجيل" : "Advising and registration"}
+            </small>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {user && (
-            <div className="hidden md:flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs">
-              <span className="font-semibold text-[var(--ink)]"><bdi>{user.full_name}</bdi></span>
-              <span className="text-[var(--ink-muted)]">•</span>
-              <span className="text-[var(--ink-secondary)]">{roleLabel}</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={toggleLang}
-            className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
-            aria-label="Toggle language"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>{lang === "ar" ? "EN" : "عربي"}</span>
+        <div className="actions">
+          {user && <bdi className="identity">{user.full_name}</bdi>}
+          <button className="plain" onClick={toggleLang}>
+            <Languages />
+            {lang === "ar" ? "English" : "عربي"}
           </button>
-
           {user && (
             <button
-              type="button"
+              className="plain"
               aria-label={t("logout")}
-              onClick={handleLogout}
-              className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
+              onClick={signOut}
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t("logout")}</span>
+              <LogOut />
+              <span className="identity">{t("logout")}</span>
             </button>
           )}
         </div>
       </div>
+      {error && (
+        <p role="alert">
+          {lang === "ar"
+            ? "تعذر الخروج. حاول مجدداً."
+            : "Sign out failed. Try again."}
+        </p>
+      )}
     </header>
   );
 }

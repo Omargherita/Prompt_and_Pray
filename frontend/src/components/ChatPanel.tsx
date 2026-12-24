@@ -1,145 +1,156 @@
 "use client";
-
-import React, { useEffect, useRef, useState } from "react";
-import { Send } from "lucide-react";
-import { apiFetch, getWsUrl } from "@/lib/api";
-import type { ChatMessage, Role } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, apiFetch, getWsUrl, errorText } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-
+import type { ChatMessage, ChatSession, Role } from "@/lib/types";
 export function ChatPanel({
   sessionId,
   sessionStatus,
   currentRole,
 }: {
   sessionId: number;
-  sessionStatus: "waiting" | "active" | "completed";
+  sessionStatus: ChatSession["status"];
   currentRole: Role;
 }) {
-  const { lang, t } = useI18n();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
-
-  const loadMessages = async () => {
-    try {
-      const data = await apiFetch<{ messages: ChatMessage[] }>(
-        `/api/chat/sessions/${sessionId}/messages`
-      );
-      setMessages(data.messages);
-    } catch {
-      // ignore transient errors
-    }
-  };
-
+  const { lang, t } = useI18n(),
+    ar = lang === "ar";
+  const [draft, setDraft] = useState(""),
+    [sending, setSending] = useState(false),
+    [error, setError] = useState<unknown>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]),
+    [live, setLive] = useState(false),
+    [stale, setStale] = useState(false);
+  const feed = useRef<HTMLDivElement>(null);
+  const path = `/api/chat/sessions/${sessionId}/messages`;
+  function append(items: ChatMessage[]) {
+    setMessages((old) =>
+      Array.from(
+        new Map([...old, ...items].map((m) => [m.id, m])).values(),
+      ).sort((a, b) => a.id - b.id),
+    );
+  }
   useEffect(() => {
-    loadMessages();
-    const wsUrl = getWsUrl(sessionId);
-    if (!wsUrl) return;
-    let ws: WebSocket | null = null;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let socket: WebSocket | undefined;
+    async function refresh() {
+      try {
+        const res = await apiFetch<{ messages: ChatMessage[] }>(path, {
+          signal,
+        });
+        if (!signal.aborted) {
+          append(res.messages);
+          setStale(false);
+        }
+      } catch {
+        if (!signal.aborted) setStale(true);
+      }
+    }
+    refresh();
     try {
-      ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-      ws.onmessage = (ev) => {
+      socket = new WebSocket(getWsUrl(sessionId));
+      socket.onopen = () => setLive(true);
+      socket.onclose = () => setLive(false);
+      socket.onmessage = (e) => {
         try {
-          const data = JSON.parse(ev.data);
-          if (data.type === "message") {
-            setMessages((prev) =>
-              prev.some((m) => m.id === data.id) ? prev : [...prev, data as ChatMessage]
-            );
+          const msg = JSON.parse(e.data);
+          if (msg.type === "error") {
+            setError(new ApiError(400, msg.error, msg));
+            return;
           }
+          if (msg.type === "message" && msg.session_id === sessionId)
+            append([msg]);
         } catch {
-          // ignore
+          refresh();
         }
       };
     } catch {
-      // REST fallback remains active
+      setLive(false);
     }
-    const poll = window.setInterval(loadMessages, 4000);
+    const timer = setInterval(refresh, 4000);
     return () => {
-      window.clearInterval(poll);
-      ws?.close();
+      controller.abort();
+      clearInterval(timer);
+      socket?.close();
     };
-  }, [sessionId]);
-
+  }, [path, sessionId]);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [messages.length]);
-
-  const sendMsg = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const content = draft.trim();
-    if (!content || sessionStatus === "completed") return;
-    setSending(true);
-    try {
-      // Persist via REST (which also broadcasts over WS to both sides)
-      const res = await apiFetch<{ message: ChatMessage }>(
-        `/api/chat/sessions/${sessionId}/messages`,
-        { method: "POST", body: JSON.stringify({ content }) }
-      );
-      setMessages((prev) =>
-        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
-      );
-      setDraft("");
-    } finally {
-      setSending(false);
-    }
-  };
-
   return (
-    <div className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-      <div className="h-72 overflow-y-auto p-3 space-y-2 bg-[var(--surface-subtle)]/40">
-        {messages.length === 0 && (
-          <p className="text-center text-xs text-[var(--ink-muted)] py-10">
-            {lang === "ar" ? "لا توجد رسائل بعد." : "No messages yet."}
+    <div className="chat stack">
+      <small role="status">
+        {stale
+          ? ar
+            ? "تعذر تحديث المحادثة. نحاول مجددًا."
+            : "Could not sync messages. Retrying."
+          : live
+            ? ar
+              ? "متصل الآن"
+              : "Connected"
+            : ar
+              ? "تحديث دوري للرسائل"
+              : "Checking for new messages"}
+      </small>
+      <div ref={feed} className="feed" role="log">
+        {!messages.length && (
+          <p>
+            {ar
+              ? "ابدأ المحادثة بكتابة سؤالك."
+              : "Send a message to start the conversation."}
           </p>
         )}
-        {messages.map((m) => {
-          const mine = m.sender_role === currentRole;
-          return (
-            <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-              <div
-                className={`max-w-[80%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
-                  mine
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                    : "bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)]"
-                }`}
-              >
-                <div className="text-xs font-semibold mb-0.5">{m.sender_role === "advisor" ? t("roleAdvisor") : m.sender_role === "student" ? t("roleStudent") : t("roleAdmin")}</div>
-                <p dir="auto" className="whitespace-pre-wrap">{m.content}</p>
-              </div>
-            </div>
-          );
-        })}
-        <div ref={bottomRef} />
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={currentRole === m.sender_role ? "bubble mine" : "bubble"}
+          >
+            <small>
+              {m.sender_role === "advisor"
+                ? t("roleAdvisor")
+                : m.sender_role === "student"
+                  ? t("roleStudent")
+                  : t("roleAdmin")}
+            </small>
+            <p dir="auto">{m.content}</p>
+          </div>
+        ))}
       </div>
-      <form onSubmit={sendMsg} className="flex items-center gap-2 border-t border-[var(--border)] p-2.5">
+      {error != null && <p role="alert">{errorText(error, lang)}</p>}
+      <form
+        className="actions"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!draft.trim() || sending) return;
+          setSending(true);
+          setError(null);
+          try {
+            const res = await apiFetch<{ message: ChatMessage }>(path, {
+              method: "POST",
+              body: JSON.stringify({ content: draft.trim() }),
+            });
+            append([res.message]);
+            setDraft("");
+          } catch (e) {
+            setError(e);
+          } finally {
+            setSending(false);
+          }
+        }}
+      >
         <input
-          type="text"
           dir="auto"
-          aria-label={lang === "ar" ? "رسالتك" : "Your message"}
-          className="input-field flex-1"
-          disabled={sessionStatus === "completed" || sending}
+          disabled={sending || sessionStatus === "completed"}
+          aria-label={ar ? "رسالتك" : "Message"}
+          placeholder={ar ? "اكتب رسالتك" : "Type your message..."}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={
-            sessionStatus === "completed"
-              ? lang === "ar"
-                ? "تم إنهاء الجلسة."
-                : "Session completed."
-              : lang === "ar"
-              ? "اكتب رسالتك..."
-              : "Type your message..."
-          }
         />
         <button
-          type="submit"
-          disabled={sessionStatus === "completed" || sending || !draft.trim()}
-          className="btn-primary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium"
+          className="primary"
+          disabled={!draft.trim() || sending || sessionStatus === "completed"}
         >
-          <Send className="w-3.5 h-3.5" />
-          <span>{t("send")}</span>
+          {t("send")}
         </button>
       </form>
     </div>

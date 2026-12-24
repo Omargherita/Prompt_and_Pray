@@ -1,14 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { CheckCircle2, FileUp, ShieldAlert, Star, ShieldCheck, Plus } from "lucide-react";
+
+import { Desk } from "@/components/Desk";
+import { useWorkspace } from "@/lib/workspace";
 import { datasetLabel } from "@/lib/datasetLabel";
-import { Navbar } from "@/components/Navbar";
+
 import { Bidi } from "@/components/BidiText";
 import { apiFetch } from "@/lib/api";
-import { useI18n } from "@/lib/i18n";
-import type { Dataset, User } from "@/lib/types";
+
+import type { Dataset } from "@/lib/types";
 
 interface RatingRow {
   id: number;
@@ -32,13 +33,15 @@ interface OutboundAiLog {
 }
 
 export default function AdminPage() {
-  const { lang } = useI18n();
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, ar, lang, busy, error, run } = useWorkspace("admin");
+  const [index, select] = useState(0);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [selectedDs, setSelectedDs] = useState<number>(1);
-  const [newDsName, setNewDsName] = useState("");
-  const [uploadMsg, setUploadMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [selectedDs, setSelectedDs] = useState<number>(0);
+
+  const [uploadMsg, setUploadMsg] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [ratings, setRatings] = useState<RatingRow[]>([]);
   const [ratingAvg, setRatingAvg] = useState<number | null>(null);
   const [aiLogs, setAiLogs] = useState<OutboundAiLog[]>([]);
@@ -46,266 +49,290 @@ export default function AdminPage() {
   const loadAll = async () => {
     const [dsRes, rRes, logRes] = await Promise.all([
       apiFetch<{ datasets: Dataset[] }>("/api/admin/datasets"),
-      apiFetch<{ summary: { average_rating: number | null }; ratings: RatingRow[] }>("/api/admin/ratings"),
-      apiFetch<{ logs: OutboundAiLog[] }>("/api/admin/outbound-ai-logs?limit=25"),
+      apiFetch<{
+        summary: { average_rating: number | null };
+        ratings: RatingRow[];
+      }>("/api/admin/ratings"),
+      apiFetch<{ logs: OutboundAiLog[] }>(
+        "/api/admin/outbound-ai-logs?limit=25",
+      ),
     ]);
     setDatasets(dsRes.datasets);
-    if (dsRes.datasets.length && !dsRes.datasets.some((d) => d.id === selectedDs)) {
-      setSelectedDs(dsRes.datasets[0].id);
+    if (
+      dsRes.datasets.length &&
+      !dsRes.datasets.some((d) => d.id === selectedDs)
+    ) {
+      setSelectedDs(
+        dsRes.datasets.find((d) => d.is_default)?.id ?? dsRes.datasets[0].id,
+      );
     }
     setRatings(rRes.ratings);
     setRatingAvg(rRes.summary.average_rating);
     setAiLogs(logRes.logs);
   };
 
+  const [security, setSecurity] = useState<{
+    standard: string;
+    controls: { code: string; name: string; status: string; detail: string }[];
+  } | null>(null);
   useEffect(() => {
-    apiFetch<{ user: User }>("/api/auth/me")
-      .then((res) => {
-        if (res.user.role !== "admin") {
-          router.push("/");
-          return;
-        }
-        setUser(res.user);
-        loadAll();
-      })
-      .catch(() => router.push("/"));
-  }, []);
-
-  const handleUpload = async (slot: "catalog" | "timetable" | "guide", file: File | null) => {
-    if (!file) return;
-    setUploadMsg(null);
-    const fd = new FormData();
-    fd.append("dataset_id", String(selectedDs));
-    fd.append("file", file);
-    try {
-      const res = await apiFetch<{ records_loaded: number; filename: string; warnings: string[] }>(
-        `/api/admin/upload/${slot}`,
-        { method: "POST", body: fd }
-      );
-      setUploadMsg({
-        ok: true,
-        text: `${slot.toUpperCase()} uploaded (${res.filename}): ${res.records_loaded} records loaded.${
-          res.warnings.length ? " Warnings: " + res.warnings.join("; ") : ""
-        }`,
+    if (user)
+      run(async () => {
+        await loadAll();
+        setSecurity(await apiFetch("/api/security/owasp-status"));
       });
-      await loadAll();
-    } catch (err) {
-      setUploadMsg({
-        ok: false,
-        text: err instanceof Error ? err.message : "Upload rejected",
-      });
-    }
-  };
-
-  const createDataset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newDsName.trim()) return;
-    const res = await apiFetch<{ id: number }>("/api/admin/datasets", {
-      method: "POST",
-      body: JSON.stringify({ label_en: newDsName.trim(), label_ar: newDsName.trim() }),
-    });
-    setNewDsName("");
-    setSelectedDs(res.id);
-    await loadAll();
-  };
-
-  if (!user) return null;
-
+  }, [user]);
+  const ds = datasets.find((d) => d.id === selectedDs);
+  const empty = ar ? "لا توجد سجلات بعد" : "No records yet";
+  const controls = [
+    "التحكم في الوصول",
+    "إعدادات الأمان",
+    "سلسلة توريد البرمجيات",
+    "التشفير",
+    "حقن الأوامر",
+    "أمان التصميم",
+    "المصادقة",
+    "سلامة البيانات والبرمجيات",
+    "السجلات والتنبيهات",
+    "معالجة الاستثناءات",
+  ];
   return (
-    <div className="min-h-screen flex flex-col">
-      <Navbar user={user} />
-      <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="workspace-title">
-            <h2 className="text-xl font-bold">{lang === "ar" ? "لوحة مشرف التسجيل" : "Registration administration"}</h2>
-            <p className="text-xs text-[var(--ink-muted)]">
-              {lang === "ar"
-                ? "اختر مجموعة البيانات قبل رفع الملفات، ثم راجع تقييمات الإرشاد وسجل الخصوصية."
-                : "Choose a dataset before uploading files. Review advisor feedback and privacy checks below."}
-            </p>
-          </div>
-          <form onSubmit={createDataset} className="max-w-full flex flex-wrap items-center gap-2">
-            <input
-              className="input-field"
-              placeholder={lang === "ar" ? "مجموعة بيانات جديدة..." : "New dataset label..."}
-              value={newDsName}
-              onChange={(e) => setNewDsName(e.target.value)}
-            />
-            <button type="submit" className="btn-primary inline-flex items-center gap-1 px-3 py-2 text-xs font-medium">
-              <Plus className="w-3.5 h-3.5" />
-              {lang === "ar" ? "إنشاء" : "Create"}
-            </button>
-          </form>
-        </div>
-
-        {/* Datasets & 2-stage uploads */}
-        <section className="card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-sm font-bold">{lang === "ar" ? "بيانات التسجيل" : "Registration datasets"}</h3>
-            <select
-              className="input-field"
-              value={selectedDs}
-              onChange={(e) => setSelectedDs(Number(e.target.value))}
-            >
-              {datasets.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {`\u2066#${d.id}\u2069`} — {datasetLabel(d, lang)} {d.is_default ? (lang === "ar" ? "(افتراضي)" : "(default)") : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            {datasets.map((d) => (
-              <div
-                key={d.id}
-                className={`rounded-lg border p-3 text-xs space-y-1 ${
-                  d.id === selectedDs ? "border-[var(--accent)] bg-[var(--accent-soft)]/50" : "border-[var(--border)]"
-                }`}
+    <Desk
+      {...{ user, busy, error, index, select }}
+      items={
+        ar
+          ? ["مصادر التسجيل", "تقييمات الإرشاد", "سجل الخصوصية", "ضوابط الأمان"]
+          : [
+              "Registration data",
+              "Advisor feedback",
+              "Privacy log",
+              "Security controls",
+            ]
+      }
+    >
+      {index === 0 && (
+        <>
+          <article className="stack">
+            <label>
+              {ar ? "مجموعة البيانات" : "Dataset"}
+              <select
+                value={selectedDs}
+                onChange={(e) => {
+                  setSelectedDs(+e.target.value);
+                  setUploadMsg(null);
+                }}
               >
-                <div className="flex flex-wrap items-center justify-between">
-                  <span className="font-semibold">{datasetLabel(d, lang)}</span>
-                  {d.is_default ? (
-                    <span className="rounded bg-[var(--ok-soft)] px-2 py-0.5 text-[10px] text-[var(--ok)]">{lang === "ar" ? "افتراضي" : "Default"}</span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiFetch(`/api/admin/datasets/${d.id}/set-default`, { method: "POST" });
-                        loadAll();
-                      }}
-                      className="text-[11px] underline text-[var(--ink-secondary)]"
-                    >
-                      {lang === "ar" ? "تعيين كافتراضي" : "Set default"}
-                    </button>
-                  )}
-                </div>
-                <div className="text-[var(--ink-muted)] flex flex-wrap gap-3">
-                  <span>{lang === "ar" ? "المواد" : "Courses"} <Bidi>{d.course_count}</Bidi></span>
-                  <span>{lang === "ar" ? "الشعب" : "Sections"} <Bidi>{d.section_count}</Bidi></span>
-                  <span>{lang === "ar" ? "مواد الدليل" : "Articles"} <Bidi>{d.article_count}</Bidi></span>
-                  <span>{lang === "ar" ? "المقاعد" : "Seats"} {d.has_seats ? (lang === "ar" ? "متوفرة" : "included") : (lang === "ar" ? "غير محددة" : "unknown")}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            {(["catalog", "timetable", "guide"] as const).map((slot) => (
-              <label
-                key={slot}
-                className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4 text-center cursor-pointer hover:border-[var(--accent)] transition"
-              >
-                <FileUp className="w-5 h-5 text-[var(--ink-secondary)]" />
-                <span className="text-xs font-semibold">
-                  {slot === "catalog"
-                    ? lang === "ar" ? "رفع دليل المواد (catalog.csv)" : "Upload Catalog (CSV)"
-                    : slot === "timetable"
-                    ? lang === "ar" ? "رفع الجدول الدراسي (timetable.csv)" : "Upload Timetable (CSV)"
-                    : lang === "ar" ? "رفع دليل التسجيل (guide.md)" : "Upload Guide (Markdown)"}
-                </span>
-                <span className="text-[11px] text-[var(--ink-muted)]">
-                  {lang === "ar" ? "اختر ملفًا للتحقق منه" : "Choose a file to validate"}
-                </span>
-                <input
-                  type="file"
-                  className="sr-only"
-                  onChange={(e) => {
-                    handleUpload(slot, e.target.files?.[0] || null);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-
-          {uploadMsg && (
-            <div
-              className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
-                uploadMsg.ok
-                  ? "border-[var(--ok-border)] bg-[var(--ok-soft)] text-[var(--ok)]"
-                  : "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger)]"
-              }`}
-            >
-              {uploadMsg.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <ShieldAlert className="w-4 h-4 shrink-0" />}
-              <span>{uploadMsg.text}</span>
-            </div>
-          )}
-        </section>
-
-        {/* Advisor Ratings & Student Written Feedback */}
-        <section className="card p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between">
-            <h3 className="text-sm font-bold">{lang === "ar" ? "تقييمات جلسات الإرشاد والملاحظات" : "Advisor feedback"}</h3>
-            {ratingAvg !== null && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--warn-soft)] px-3 py-1 text-xs font-semibold text-[var(--warn)]">
-                <Star className="w-3.5 h-3.5 fill-current" /> {ratingAvg} / 5
-              </span>
-            )}
-          </div>
-          {ratings.length === 0 ? (
-            <p className="text-xs text-[var(--ink-muted)]">{lang === "ar" ? "لا توجد تقييمات بعد." : "No ratings submitted yet."}</p>
-          ) : (
-            <div className="divide-y divide-[var(--border)]">
-              {ratings.map((r) => (
-                <div key={r.id} className="py-3 text-xs space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold">
-                      {r.student_name} → {r.advisor_name || "Advisor"}
-                    </span>
-                    <span className="text-[var(--warn)] font-semibold">{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}</span>
-                  </div>
-                  <p className="text-[var(--ink-secondary)]">{r.description || "—"}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Privacy checks */}
-        <section className="card p-5 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[var(--ok)]" />
-            <h3 className="text-sm font-bold">
-              {lang === "ar" ? "سجل حجب البيانات الشخصية قبل الذكاء الاصطناعي" : "Privacy checks"}
-            </h3>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
-                <tr>
-                  <th className="p-2 text-start">{lang === "ar" ? "الرقم" : "ID"}</th>
-                  <th className="p-2 text-start">{lang === "ar" ? "الغرض" : "Purpose"}</th>
-                  <th className="p-2 text-start">{lang === "ar" ? "المزوّد" : "Provider"}</th>
-                  <th className="p-2 text-start">{lang === "ar" ? "الحقول المحجوبة" : "Stripped Fields"}</th>
-                  <th className="p-2 text-start">{lang === "ar" ? "فحص الخصوصية" : "Leak Check"}</th>
-                  <th className="p-2 text-start">{lang === "ar" ? "النص بعد الحجب" : "Redacted Payload Preview"}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {aiLogs.map((l) => (
-                  <tr key={l.id}>
-                    <td className="p-2"><Bidi>{l.id}</Bidi></td>
-                    <td className="p-2 font-medium">{l.purpose}</td>
-                    <td className="p-2"><Bidi>{l.provider}</Bidi></td>
-                    <td className="p-2">{l.pii_fields_stripped.join(", ") || "none"}</td>
-                    <td className="p-2">
-                      {l.leak_check_passed ? (
-                        <span className="text-[var(--ok)] font-semibold">{lang === "ar" ? "سليم" : "Passed"}</span>
-                      ) : (
-                        <span className="text-[var(--danger)] font-semibold">{lang === "ar" ? "للمراجعة" : "Review"}</span>
-                      )}
-                    </td>
-                    <td className="p-2 max-w-md truncate text-[var(--ink-muted)]" dir="ltr">
-                      {l.redacted_payload_preview}
-                    </td>
-                  </tr>
+                {datasets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {datasetLabel(d, lang)}
+                  </option>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </main>
-    </div>
+              </select>
+            </label>
+            {ds && (
+              <div className="row">
+                <bdi>{ds.term}</bdi>
+                {ds.is_default ? (
+                  <strong>
+                    {ar ? "المجموعة الافتراضية" : "Default dataset"}
+                  </strong>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await apiFetch(
+                          "/api/admin/datasets/" + selectedDs + "/set-default",
+                          { method: "POST" },
+                        );
+                        await loadAll();
+                      })
+                    }
+                  >
+                    {ar ? "تعيين كافتراضية" : "Set default"}
+                  </button>
+                )}
+              </div>
+            )}
+            <details>
+              <summary>{ar ? "إنشاء مجموعة جديدة" : "Create dataset"}</summary>
+              <form
+                className="stack"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const body = JSON.stringify(
+                    Object.fromEntries(new FormData(form)),
+                  );
+                  run(async () => {
+                    const res = await apiFetch<{ id: number }>(
+                      "/api/admin/datasets",
+                      { method: "POST", body },
+                    );
+                    setSelectedDs(res.id);
+                    setUploadMsg(null);
+                    form.reset();
+                    await loadAll();
+                  });
+                }}
+              >
+                {["label_ar", "label_en", "term"].map((name, i) => (
+                  <label key={name}>
+                    {
+                      (ar
+                        ? [
+                            "الاسم بالعربية",
+                            "الاسم بالإنجليزية",
+                            "الفصل الدراسي",
+                          ]
+                        : ["Arabic name", "English name", "Term"])[i]
+                    }
+                    <input required name={name} dir={i ? "ltr" : "rtl"} />
+                  </label>
+                ))}
+                <button className="primary" disabled={busy}>
+                  {ar ? "إنشاء" : "Create"}
+                </button>
+              </form>
+            </details>
+          </article>
+          {ds && (
+            <article className="stack">
+              <h2>{ar ? "رفع ملفات الجامعة" : "University files"}</h2>
+              <p>
+                {ar
+                  ? "نتحقق من نوع الملف ثم محتواه قبل استبدال البيانات."
+                  : "File type and contents are checked before records are replaced."}
+              </p>
+              {uploadMsg && <p role="status">{uploadMsg.text}</p>}
+              {(["catalog", "timetable", "guide"] as const).map((slot, i) => (
+                <form
+                  key={ds.id + slot}
+                  className="actions"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const form = e.currentTarget,
+                      body = new FormData(form);
+                    body.append("dataset_id", String(ds.id));
+                    setUploadMsg(null);
+                    run(async () => {
+                      const res = await apiFetch<{
+                        records_loaded: number;
+                        warnings: string[];
+                      }>("/api/admin/upload/" + slot, { method: "POST", body });
+                      setUploadMsg({
+                        ok: true,
+                        text:
+                          (ar ? "عدد السجلات المحمّلة " : "Records loaded ") +
+                          res.records_loaded +
+                          " " +
+                          (res.warnings ?? []).join(" "),
+                      });
+                      form.reset();
+                      await loadAll();
+                    });
+                  }}
+                >
+                  <label>
+                    {
+                      (ar
+                        ? ["دليل المواد", "جدول الشعب", "دليل الطالب"]
+                        : ["Catalog", "Timetable", "Guide"])[i]
+                    }{" "}
+                    · {[ds.course_count, ds.section_count, ds.article_count][i]}
+                    <small>
+                      <bdi>
+                        {ds[(slot + "_filename") as "catalog_filename"]}
+                      </bdi>
+                    </small>
+                    <input required type="file" name="file" />
+                  </label>
+                  <button disabled={busy}>{ar ? "رفع" : "Upload"}</button>
+                </form>
+              ))}
+            </article>
+          )}
+        </>
+      )}
+      {index === 1 && (
+        <>
+          <h2>
+            {ar ? "متوسط التقييم" : "Average rating"}{" "}
+            <Bidi>{ratingAvg ?? "—"} / 5</Bidi>
+          </h2>
+          {!ratings.length && empty}
+          {ratings.map((r) => (
+            <article key={r.id}>
+              <div className="row">
+                <strong>
+                  <bdi>{r.advisor_name}</bdi>
+                </strong>
+                <Bidi>{r.rating}/5</Bidi>
+              </div>
+              <p dir="auto">{r.description}</p>
+              <small>
+                <bdi>{r.topic}</bdi> · <Bidi>{r.created_at}</Bidi>
+              </small>
+            </article>
+          ))}
+        </>
+      )}
+      {index === 2 && (
+        <>
+          {!aiLogs.length && empty}
+          {aiLogs.map((l) => (
+            <article key={l.id}>
+              <details>
+                <summary>
+                  <Bidi>
+                    #{l.id} · {l.provider}
+                  </Bidi>{" "}
+                  ·{" "}
+                  {l.leak_check_passed
+                    ? ar
+                      ? "اجتاز فحص الخصوصية"
+                      : "Privacy check passed"
+                    : ar
+                      ? "فشل فحص الخصوصية"
+                      : "Privacy check failed"}
+                </summary>
+                <small>
+                  <Bidi>
+                    {l.created_at} · {l.purpose}
+                  </Bidi>
+                </small>
+                <p>
+                  {ar ? "الحقول المحذوفة" : "Removed fields"}{" "}
+                  <Bidi>{l.pii_fields_stripped.join(", ") || "—"}</Bidi>
+                </p>
+                <pre dir="auto">{l.redacted_payload_preview}</pre>
+              </details>
+            </article>
+          ))}
+        </>
+      )}
+      {index === 3 && security && (
+        <>
+          <p>
+            <Bidi>{security.standard}</Bidi> ·{" "}
+            {ar
+              ? "قائمة بالضوابط الموثقة وليست فحصًا مباشرًا"
+              : "Documented controls, not a live scan"}
+          </p>
+          {security.controls.map((c) => (
+            <article key={c.code}>
+              <details>
+                <summary>
+                  <Bidi>{c.code}</Bidi>{" "}
+                  {ar ? controls[Number(c.code.slice(1)) - 1] : c.name} ·{" "}
+                  {ar && c.status === "implemented" ? "مطبّق" : c.status}
+                </summary>
+                <p dir="ltr">{c.detail}</p>
+              </details>
+            </article>
+          ))}
+        </>
+      )}
+    </Desk>
   );
 }
