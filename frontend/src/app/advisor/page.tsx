@@ -115,11 +115,11 @@ export default function AdvisorPage() {
               )}
               {sessions.map((s) => (
                 <div key={s.id} className="rounded-lg border border-[var(--border)] p-3 text-xs space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap gap-2 items-center justify-between">
                     <span className="font-semibold">
                       {s.student?.name_shared && s.student?.full_name
                         ? s.student.full_name
-                        : s.student?.anonymous_alias || `Session #${s.id}`}
+                        : <bdi>{s.student?.anonymous_alias || `Session #${s.id}`}</bdi>}
                     </span>
                     <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px]">{s.status}</span>
                   </div>
@@ -160,7 +160,7 @@ export default function AdvisorPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold">
-                      {lang === "ar" ? `الجلسة النشطة #${active.id}` : `Active Session #${active.id}`} —{" "}
+                      {lang === "ar" ? "الجلسة النشطة" : "Active session"} <Bidi>#{active.id}</Bidi> —{" "}
                       {active.student?.name_shared && active.student?.full_name
                         ? active.student.full_name
                         : active.student?.anonymous_alias}
@@ -188,7 +188,7 @@ export default function AdvisorPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {active.student.academic_summary.courses.map((c, i) => (
                         <span key={i} className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px]">
-                          <Bidi>{c.code}</Bidi>: <strong>{c.grade || c.status}</strong>
+                          <Bidi>{c.code}</Bidi>: <Bidi className="font-bold">{c.grade || c.status}</Bidi>
                         </span>
                       ))}
                     </div>

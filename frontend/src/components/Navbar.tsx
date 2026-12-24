@@ -47,8 +47,8 @@ export function Navbar({ user }: { user: User | null }) {
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {user && (
-            <div className="hidden sm:flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs">
-              <span className="font-semibold text-[var(--ink)]">{user.full_name}</span>
+            <div className="hidden md:flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs">
+              <span className="font-semibold text-[var(--ink)]"><bdi>{user.full_name}</bdi></span>
               <span className="text-[var(--ink-muted)]">•</span>
               <span className="text-[var(--ink-secondary)]">{roleLabel}</span>
             </div>
@@ -67,6 +67,7 @@ export function Navbar({ user }: { user: User | null }) {
           {user && (
             <button
               type="button"
+              aria-label={t("logout")}
               onClick={handleLogout}
               className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
             >

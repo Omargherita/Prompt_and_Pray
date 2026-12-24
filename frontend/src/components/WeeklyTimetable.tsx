@@ -15,25 +15,46 @@ const DAYS = [
   { key: "Sat", ar: "السبت", en: "Sat" },
 ];
 
-const START_HOUR = 8;
-const END_HOUR = 21;
-const TOTAL_MINS = (END_HOUR - START_HOUR) * 60;
-
 export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
   const { lang, t } = useI18n();
   const timed = sections.filter((s) => s.start_min !== null && s.end_min !== null && s.days);
   const untimed = sections.filter((s) => s.start_min === null || s.end_min === null || !s.days);
 
-  const visibleDays = DAYS.filter(
-    (d) => d.key !== "Sat" || timed.some((s) => s.days.split("|").includes("Sat"))
-  );
+  const visibleDays = DAYS.map((day) => ({
+    ...day,
+    classes: timed
+      .filter((section) => section.days.split("|").some((key) => key.trim() === day.key))
+      .sort((a, b) => a.start_min! - b.start_min!),
+  })).filter((day) => day.key !== "Sat" || day.classes.length);
 
-  const hours = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
+  const startHour = timed.length ? Math.floor(Math.min(...timed.map((s) => s.start_min!)) / 60) : 8;
+  const endHour = timed.length ? Math.ceil(Math.max(...timed.map((s) => s.end_min!)) / 60) : 9;
+  const totalMins = (endHour - startHour) * 60;
+  const hours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i);
 
   return (
     <div className="space-y-4">
-      <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
-        <div className="min-w-[680px]">
+      <div className="space-y-4 md:hidden">
+        {visibleDays.filter((day) => day.classes.length).map((day) => (
+          <section key={day.key}>
+            <h5 className="font-bold text-[var(--accent)]">{lang === "ar" ? day.ar : day.en}</h5>
+            {day.classes.map((sec) => (
+              <div key={`${sec.code}-${sec.section}`} className="border-b border-[var(--border)] py-2 text-sm">
+                <div className="flex flex-wrap justify-between gap-1 font-semibold">
+                  <Bidi>{sec.start_time}–{sec.end_time}</Bidi>
+                  <Bidi>{sec.code} #{sec.section}</Bidi>
+                </div>
+                <bdi>{sec.name || sec.timetable_name}</bdi>
+                {sec.room && <div className="text-[var(--ink-secondary)]"><Bidi>{sec.room}</Bidi></div>}
+                {sec.status === "conditional" && <strong className="text-[var(--warn)]">{t("conditional")}</strong>}
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
+      {timed.length > 0 && (
+      <div className="hidden md:block overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+        <div className="min-w-[680px] pb-3">
           <div
             className="grid border-b border-[var(--border)] bg-[var(--surface-subtle)] text-xs font-semibold"
             style={{ gridTemplateColumns: `64px repeat(${visibleDays.length}, minmax(0, 1fr))` }}
@@ -52,17 +73,17 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
             className="relative grid"
             style={{
               gridTemplateColumns: `64px repeat(${visibleDays.length}, minmax(0, 1fr))`,
-              height: "560px",
+              height: `${totalMins * 1.4}px`,
             }}
           >
             {/* Time axis */}
             <div className="relative border-e border-[var(--border)] bg-[var(--surface-subtle)]/50">
               {hours.map((hr) => {
-                const topPct = (((hr - START_HOUR) * 60) / TOTAL_MINS) * 100;
+                const topPct = (((hr - startHour) * 60) / totalMins) * 100;
                 return (
                   <div
                     key={hr}
-                    className="absolute inset-x-0 -translate-y-2 text-center text-[10px] text-[var(--ink-muted)]"
+                    className="absolute inset-x-0 -translate-y-2 text-center text-xs text-[var(--ink-muted)]"
                     style={{ top: `${topPct}%` }}
                   >
                     <Bidi>{`${String(hr).padStart(2, "0")}:00`}</Bidi>
@@ -73,16 +94,10 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
 
             {/* Day columns */}
             {visibleDays.map((d) => {
-              const daySecs = timed.filter((s) =>
-                s.days
-                  .split("|")
-                  .map((x) => x.trim())
-                  .includes(d.key)
-              );
               return (
                 <div key={d.key} className="relative border-s border-[var(--border)]">
                   {hours.map((hr) => {
-                    const topPct = (((hr - START_HOUR) * 60) / TOTAL_MINS) * 100;
+                    const topPct = (((hr - startHour) * 60) / totalMins) * 100;
                     return (
                       <div
                         key={hr}
@@ -91,11 +106,11 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
                       />
                     );
                   })}
-                  {daySecs.map((sec) => {
-                    const start = Math.max(START_HOUR * 60, sec.start_min ?? 0);
-                    const end = Math.min(END_HOUR * 60, sec.end_min ?? start + 60);
-                    const topPct = ((start - START_HOUR * 60) / TOTAL_MINS) * 100;
-                    const heightPct = Math.max(5.5, ((end - start) / TOTAL_MINS) * 100);
+                  {d.classes.map((sec) => {
+                    const start = Math.max(startHour * 60, sec.start_min ?? 0);
+                    const end = Math.min(endHour * 60, sec.end_min ?? start + 60);
+                    const topPct = ((start - startHour * 60) / totalMins) * 100;
+                    const heightPct = ((end - start) / totalMins) * 100;
                     const isCond = sec.status === "conditional";
                     const isHard = (sec.difficulty ?? 2) >= 4;
                     const bgClass = isCond
@@ -107,12 +122,12 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
                     return (
                       <div
                         key={`${sec.code}-${sec.section}-${d.key}`}
-                        className={`absolute inset-x-1 overflow-hidden rounded-lg border p-1.5 text-[10px] leading-tight shadow-xs ${bgClass}`}
+                        className={`absolute inset-x-1 overflow-hidden rounded-lg border p-1 text-xs leading-tight ${bgClass}`}
                         style={{ top: `${topPct}%`, height: `${heightPct}%` }}
                         title={`${sec.code} - ${sec.name || sec.timetable_name} (${sec.start_time}-${sec.end_time})`}
                       >
                         <div className="font-bold truncate">
-                          <Bidi>{sec.code}</Bidi> · #{sec.section}
+                          <Bidi>{sec.code} #{sec.section}</Bidi>
                         </div>
                         <div className="truncate font-medium text-[var(--ink)]">
                           {sec.name || sec.timetable_name}
@@ -129,6 +144,8 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
           </div>
         </div>
       </div>
+
+      )}
 
       {/* Untimed courses — never dropped! */}
       {untimed.length > 0 && (
@@ -150,10 +167,10 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
 
       {/* Detailed section table */}
       <div className="overflow-x-auto rounded-xl border border-[var(--border)]">
-        <table className="w-full text-xs">
+        <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
             <tr>
-              <th className="p-2.5 text-start">Code</th>
+              <th className="p-2.5 text-start">{lang === "ar" ? "الرمز" : "Code"}</th>
               <th className="p-2.5 text-start">{lang === "ar" ? "المادة" : "Course"}</th>
               <th className="p-2.5 text-start">{lang === "ar" ? "الشعبة" : "Sec"}</th>
               <th className="p-2.5 text-start">{lang === "ar" ? "الأيام والوقت" : "Days / Time"}</th>
@@ -169,11 +186,11 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
                 </td>
                 <td className="p-2.5">
                   <div className="font-medium">{s.name || s.timetable_name}</div>
-                  <div className="flex gap-1.5 mt-0.5 text-[10px]">
+                  <div className="flex gap-1.5 mt-0.5 text-xs">
                     <span className="text-[var(--ink-muted)]">{s.credits} cr</span>
                     {(s.difficulty ?? 2) >= 4 && (
                       <span className="rounded bg-[var(--warn-soft)] px-1.5 text-[var(--warn)]">
-                        {t("hardCourse")} {s.difficulty}/5
+                        {t("hardCourse")} <Bidi>{s.difficulty}/5</Bidi>
                       </span>
                     )}
                     {s.status === "conditional" && (
@@ -206,7 +223,7 @@ export function WeeklyTimetable({ sections }: { sections: SectionInfo[] }) {
                   {s.room && (
                     <div className="flex items-center gap-1 text-[11px] text-[var(--ink-muted)]">
                       <MapPin className="w-3 h-3 shrink-0" />
-                      <span className="truncate max-w-[180px]">{s.room}</span>
+                      <span className="truncate max-w-[180px]"><Bidi>{s.room}</Bidi></span>
                     </div>
                   )}
                 </td>

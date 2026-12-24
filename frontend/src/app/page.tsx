@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, Shield, Sparkles, UserCheck } from "lucide-react";
+import { Lock, Shield, UserCheck } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -80,13 +80,10 @@ export default function HomePage() {
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
         <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
           {/* Left / Start column: Summary + Quick Demo Accounts */}
-          <div className="lg:col-span-7 space-y-6">
-            <div className="space-y-3">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--ink-secondary)]">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--ok)]" />
-                <span>Northfield University • 2026-2</span>
-              </div>
-              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--ink)]">
+          <div className="contents lg:block lg:col-span-7 lg:space-y-6">
+            <div className="term space-y-3">
+              <Bidi className="text-sm font-medium">Northfield University · 2026-2</Bidi>
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
                 {t("appName")}
               </h2>
               <p className="text-sm sm:text-base text-[var(--ink-secondary)] leading-relaxed max-w-2xl">
@@ -94,22 +91,22 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="card p-4 space-y-1">
+            <div className="order-3 grid gap-4 sm:grid-cols-3">
+              <div className="space-y-1">
                 <Shield className="w-5 h-5 text-[var(--ok)]" />
                 <div className="text-sm font-semibold">{lang === "ar" ? "حجب PII محلياً" : "Local PII Masking"}</div>
                 <p className="text-xs text-[var(--ink-muted)]">
                   {lang === "ar" ? "طمس ترويسة الخطة محلياً قبل أي معالجة" : "Header masked locally before OCR/AI"}
                 </p>
               </div>
-              <div className="card p-4 space-y-1">
+              <div className="space-y-1">
                 <Lock className="w-5 h-5 text-[var(--info)]" />
                 <div className="text-sm font-semibold">{lang === "ar" ? "قواعد R1–R9 حتمية" : "Deterministic R1–R9"}</div>
                 <p className="text-xs text-[var(--ink-muted)]">
                   {lang === "ar" ? "صفر تخمين في الحسابات أو التعارض" : "Zero LLM involved in math or rules"}
                 </p>
               </div>
-              <div className="card p-4 space-y-1">
+              <div className="space-y-1">
                 <UserCheck className="w-5 h-5 text-[var(--warn)]" />
                 <div className="text-sm font-semibold">{lang === "ar" ? "خصوصية بموافقة" : "Consent by Default"}</div>
                 <p className="text-xs text-[var(--ink-muted)]">
@@ -118,7 +115,7 @@ export default function HomePage() {
               </div>
             </div>
 
-            <div className="card p-5 space-y-3">
+            <div className="order-2 card p-5 space-y-3">
               <h3 className="text-sm font-semibold text-[var(--ink)]">{t("demoAccounts")}</h3>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {DEMO_USERS.map((u) => (
@@ -141,7 +138,7 @@ export default function HomePage() {
           </div>
 
           {/* Right / End column: Login / Register Form */}
-          <div className="lg:col-span-5">
+          <div className="order-1 lg:col-span-5">
             <div className="card p-6 space-y-5">
               <div className="flex rounded-lg bg-[var(--surface-subtle)] p-1 text-xs font-medium">
                 <button

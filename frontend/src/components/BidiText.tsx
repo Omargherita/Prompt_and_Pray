@@ -12,7 +12,7 @@ export function Bidi({
   className?: string;
 }) {
   return (
-    <bdi dir="ltr" className={`inline-block font-mono tabular-nums ${className}`}>
+    <bdi dir="ltr" className={`inline-block tabular-nums ${className}`}>
       {children}
     </bdi>
   );

@@ -1,25 +1,21 @@
 @import "tailwindcss";
 
-/*
- * Central Design Tokens — Edit this single :root block later to swap the visual theme/brand colors.
- * Neutral modern academic palette by default.
- */
 :root {
-  --bg: #f6f7f9;
+  --bg: #eff4fa;
   --surface: #ffffff;
-  --surface-subtle: #f1f3f6;
-  --ink: #111827;
-  --ink-secondary: #4b5563;
-  --ink-muted: #6b7280;
-  --border: #e5e7eb;
-  --border-strong: #d1d5db;
+  --surface-subtle: #e8eff8;
+  --ink: #132949;
+  --ink-secondary: #354e6b;
+  --ink-muted: #506581;
+  --border: #d4dfec;
+  --border-strong: #97acc5;
 
-  --accent: #1f2937;
-  --accent-hover: #111827;
-  --accent-soft: #eef0f4;
+  --accent: #2049b8;
+  --accent-hover: #132949;
+  --accent-soft: #e3ecff;
   --accent-ink: #ffffff;
 
-  --ok: #0f766e;
+  --ok: #006859;
   --ok-soft: #ecfdf5;
   --ok-border: #a7f3d0;
 
@@ -94,4 +90,52 @@ html[dir="ltr"] body {
 .input-field:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+:focus-visible, .input-field:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+button:enabled, select:enabled, input[type="checkbox"] { cursor: pointer; }
+input[type="checkbox"] { accent-color: var(--accent); inline-size: 1.1rem; block-size: 1.1rem; }
+.input-field, bdi, main .grid > * { min-inline-size: 0; max-inline-size: 100%; }
+main { overflow-wrap: anywhere; }
+table { overflow-wrap: normal; }
+header { border-block-start: 4px solid var(--accent); }
+
+.term {
+  background: var(--ink);
+  color: var(--surface);
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border-radius: var(--radius);
+  border-inline-start: .5rem solid var(--accent);
+}
+.term p { color: var(--border); }
+.term bdi { color: var(--accent-soft); }
+:lang(ar) h2 { letter-spacing: normal; }
+
+.preferences label, .replies button {
+  min-height: 2.75rem;
+  padding-inline: .875rem;
+  border-radius: 1.5rem;
+  font-size: .875rem;
+}
+.preferences label:has(:checked), .replies button:hover:enabled {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.verification { border-inline-start: .35rem solid var(--ok); }
+.verification.alert { border-inline-start-color: var(--danger); }
+.verification select { width: min(100%, 24rem); }
+.verification .metrics bdi { font-size: 1.125rem; }
+@media (max-width: 639px) {
+  .card { padding: 1rem; }
+  .input-field { font-size: 1rem; }
+  .preferences label { width: 100%; }
+  .preferences select { margin-inline-start: auto; }
+  button { min-height: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
