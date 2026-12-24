@@ -1,4 +1,4 @@
-/** Northfield's arcade, repeated in miniature in the navigation mark. */
+/** A warm, arch-inspired campus illustration for The Hashemite University. */
 export function Campus() {
   return (
     <svg viewBox="0 0 700 216" className="campus" aria-hidden="true">

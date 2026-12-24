@@ -16,9 +16,9 @@ const latinFont = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Smart Registration Advisor | المرشد الذكي للتسجيل",
+  title: "Hashemite University Registration Advisor | المرشد الذكي للتسجيل",
   description:
-    "3-tier bilingual Arabic/English academic registration advisor with deterministic R1-R9 scheduling, offline local OCR/header-PII masking, hybrid RAG, and consent-gated advisor chat.",
+    "Bilingual Arabic/English academic registration advisor for The Hashemite University with deterministic scheduling, local privacy controls, and consent-gated advisor chat.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
