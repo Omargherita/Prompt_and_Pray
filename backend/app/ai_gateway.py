@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sqlite3
+import subprocess
 from typing import Any
+
+import httpx
 
 from .arabic import detect_prompt_injection, detect_style_and_dialect, normalize_arabic, normalize_digits
 from .config import settings
-from .db import utc_now
+from .db import ALLOWED_CLI_BINARIES, get_ai_settings, utc_now
 
 _DAY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Sun", re.compile(r"\b(sun|sunday)\b|الاحد|احد", re.I)),
@@ -169,9 +173,16 @@ def strip_pii_and_log(
     sanitized = _scrub_text_pii(raw_text or "", compiled_pii, stripped_fields)
     safe_extra = _scrub_extra_payload(extra_payload or {}, compiled_pii, stripped_fields)
 
+    active_cfg = get_ai_settings(conn, include_secret=False)
+    active_provider = (
+        f"cli_agent:{active_cfg['cli_binary']}"
+        if active_cfg["mode"] == "cli_agent"
+        else active_cfg["mode"]
+    )
+
     payload = {
         "purpose": purpose,
-        "provider": settings.AI_MODE,
+        "provider": active_provider,
         "text": sanitized,
         "context": safe_extra,
     }
@@ -204,7 +215,7 @@ def strip_pii_and_log(
         (
             student["id"] if student else None,
             purpose,
-            settings.AI_MODE,
+            active_provider,
             json.dumps(sorted(set(stripped_fields)), ensure_ascii=False),
             preview,
             leak_passed,
@@ -212,6 +223,120 @@ def strip_pii_and_log(
         ),
     )
     return sanitized, payload, int(cur.lastrowid)
+
+
+def invoke_configured_ai_text(
+    conn: sqlite3.Connection,
+    *,
+    student: dict[str, Any] | None,
+    purpose: str,
+    prompt_text: str,
+    system_prompt: str = "",
+) -> dict[str, Any]:
+    """Invoke the Admin-configured CLI agent or API provider strictly on PII-stripped text.
+
+    Always runs strip_pii_and_log() first. Falls back gracefully to local deterministic mode
+    if mode is 'local_binary', binary/key is missing, or any external call fails.
+    """
+    sanitized, payload, ai_log_id = strip_pii_and_log(
+        conn,
+        student=student,
+        purpose=purpose,
+        raw_text=prompt_text,
+    )
+    cfg = get_ai_settings(conn, include_secret=True)
+    mode = cfg["mode"]
+    if mode == "local_binary":
+        return {"used_external": False, "provider": "local_binary", "text": "", "outbound_ai_log_id": ai_log_id}
+
+    full_prompt = f"{system_prompt.strip()}\n\n{sanitized}".strip() if system_prompt else sanitized
+
+    if mode == "cli_agent":
+        binary = cfg["cli_binary"]
+        if binary not in ALLOWED_CLI_BINARIES:
+            return {"used_external": False, "provider": "local_binary", "text": "", "outbound_ai_log_id": ai_log_id}
+        resolved = shutil.which(binary)
+        if not resolved:
+            return {"used_external": False, "provider": f"cli_agent:{binary}", "text": "", "outbound_ai_log_id": ai_log_id}
+        cmd_map = {
+            "codex": [resolved, "exec", full_prompt],
+            "gemini": [resolved, "-p", full_prompt],
+            "claude": [resolved, "-p", full_prompt],
+        }
+        try:
+            proc = subprocess.run(
+                cmd_map[binary],
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=25,
+                check=False,
+            )
+            out = (proc.stdout or "").strip()
+            if proc.returncode == 0 and out:
+                return {"used_external": True, "provider": f"cli_agent:{binary}", "text": out, "outbound_ai_log_id": ai_log_id}
+        except Exception:
+            pass
+        return {"used_external": False, "provider": f"cli_agent:{binary}", "text": "", "outbound_ai_log_id": ai_log_id}
+
+    api_key = str(cfg.get("api_key") or "").strip()
+    if not api_key:
+        return {"used_external": False, "provider": mode, "text": "", "outbound_ai_log_id": ai_log_id}
+
+    try:
+        if mode == "gemini":
+            model = cfg.get("model") or settings.GEMINI_MODEL or "gemini-2.5-flash"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            r = httpx.post(
+                url,
+                params={"key": api_key},
+                json={"contents": [{"parts": [{"text": full_prompt}]}]},
+                timeout=20.0,
+            )
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+                txt = "".join(str(p.get("text") or "") for p in parts).strip()
+                if txt:
+                    return {"used_external": True, "provider": "gemini", "text": txt, "outbound_ai_log_id": ai_log_id}
+        elif mode == "claude":
+            model = cfg.get("model") or "claude-3-5-sonnet-latest"
+            base = (cfg.get("base_url") or "https://api.anthropic.com").rstrip("/")
+            r = httpx.post(
+                f"{base}/v1/messages",
+                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                json={
+                    "model": model,
+                    "max_tokens": 512,
+                    "messages": [{"role": "user", "content": full_prompt}],
+                },
+                timeout=20.0,
+            )
+            if r.status_code == 200:
+                blocks = r.json().get("content") or []
+                txt = "".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text").strip()
+                if txt:
+                    return {"used_external": True, "provider": "claude", "text": txt, "outbound_ai_log_id": ai_log_id}
+        elif mode == "codex":
+            model = cfg.get("model") or settings.OPENAI_COMPAT_MODEL or "gpt-4o-mini"
+            base = (cfg.get("base_url") or settings.OPENAI_COMPAT_BASE_URL or "https://api.openai.com/v1").rstrip("/")
+            r = httpx.post(
+                f"{base}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": full_prompt}],
+                },
+                timeout=20.0,
+            )
+            if r.status_code == 200:
+                choices = r.json().get("choices") or []
+                txt = str((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+                if txt:
+                    return {"used_external": True, "provider": "codex", "text": txt, "outbound_ai_log_id": ai_log_id}
+    except Exception:
+        pass
+    return {"used_external": False, "provider": mode, "text": "", "outbound_ai_log_id": ai_log_id}
 
 
 def parse_student_request_local(

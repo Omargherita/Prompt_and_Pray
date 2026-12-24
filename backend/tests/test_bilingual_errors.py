@@ -363,3 +363,110 @@ def test_auto_detect_dataset_hu_origin_and_special_statuses(client: TestClient):
     _assert_bilingual(r_foreign.json()["detail"], expected_code="unsupported_university_plan")
 
 
+def test_username_auth_bundled_guide_and_admin_ai_config(client: TestClient):
+    # 1) Login with username / identifier / email prefix
+    r_id = client.post("/api/auth/login", json={"identifier": "sara", "password": "Student123!"})
+    assert r_id.status_code == 200, r_id.text
+    assert r_id.json()["user"]["username"] == "sara"
+
+    r_un = client.post("/api/auth/login", json={"username": "advisor", "password": "Advisor123!"})
+    assert r_un.status_code == 200, r_un.text
+    assert r_un.json()["user"]["role"] == "advisor"
+
+    # Register with invalid username -> bilingual 400
+    r_bad_u = client.post(
+        "/api/auth/register",
+        json={"email": "new1@hu.edu.jo", "username": "bad name!", "password": "Password123!", "full_name": "New One"},
+    )
+    assert r_bad_u.status_code == 400
+    _assert_bilingual(r_bad_u.json()["detail"], expected_code="invalid_username")
+
+    # Register with custom username, login with it, and reject duplicate username -> bilingual 409
+    r_reg = client.post(
+        "/api/auth/register",
+        json={"email": "ahmad@hu.edu.jo", "username": "ahmad_hu", "password": "Password123!", "full_name": "Ahmad HU"},
+    )
+    assert r_reg.status_code == 201, r_reg.text
+    assert r_reg.json()["user"]["username"] == "ahmad_hu"
+    assert client.post("/api/auth/login", json={"identifier": "ahmad_hu", "password": "Password123!"}).status_code == 200
+
+    r_dup_u = client.post(
+        "/api/auth/register",
+        json={"email": "ahmad2@hu.edu.jo", "username": "ahmad_hu", "password": "Password123!", "full_name": "Ahmad Two"},
+    )
+    assert r_dup_u.status_code == 409
+    _assert_bilingual(r_dup_u.json()["detail"], expected_code="username_already_taken")
+
+    # 2) Admin dataset creation auto-indexes bundled HU guide + guide upload rejected with bilingual 400
+    adm = _login(client, "admin@northfield.edu", "Admin123!")
+    r_ds = client.post("/api/admin/datasets", json={"label_en": "HU Software Engineering", "label_ar": "هندسة البرمجيات"}, headers=adm)
+    assert r_ds.status_code == 201, r_ds.text
+    new_ds_id = r_ds.json()["id"]
+    ds_list = client.get("/api/admin/datasets", headers=adm).json()["datasets"]
+    created = next(d for d in ds_list if d["id"] == new_ds_id)
+    assert created["article_count"] >= 20
+    assert created["guide_filename"] == "hu_registration_guide.md"
+    assert created["term"] == ""
+
+    r_guide_up = client.post(
+        "/api/admin/upload/guide",
+        data={"dataset_id": new_ds_id},
+        files={"file": ("guide.md", io.BytesIO(b"# Guide\n"), "text/markdown")},
+        headers=adm,
+    )
+    assert r_guide_up.status_code == 400
+    _assert_bilingual(r_guide_up.json()["detail"], expected_code="guide_bundled_server_side")
+
+    # 3) Admin GET/PUT /api/admin/ai-config with Fernet key retention & validation
+    r_get = client.get("/api/admin/ai-config", headers=adm)
+    assert r_get.status_code == 200, r_get.text
+    cfg = r_get.json()
+    assert set(cfg["detected_cli_binaries"].keys()) == {"codex", "gemini", "claude"}
+    assert all(isinstance(v, bool) for v in cfg["detected_cli_binaries"].values())
+
+    r_bad_mode = client.put("/api/admin/ai-config", json={"mode": "ollama"}, headers=adm)
+    assert r_bad_mode.status_code == 400
+    _assert_bilingual(r_bad_mode.json()["detail"], expected_code="invalid_ai_mode")
+
+    r_bad_cli = client.put("/api/admin/ai-config", json={"mode": "cli_agent", "cli_binary": "bash"}, headers=adm)
+    assert r_bad_cli.status_code == 400
+    _assert_bilingual(r_bad_cli.json()["detail"], expected_code="invalid_cli_binary")
+
+    r_save = client.put(
+        "/api/admin/ai-config",
+        json={"mode": "gemini", "cli_binary": "gemini", "model": "gemini-2.5-flash", "api_key": "sk-hu-test-9876"},
+        headers=adm,
+    )
+    assert r_save.status_code == 200, r_save.text
+    saved = r_save.json()
+    assert saved["mode"] == "gemini"
+    assert saved["has_api_key"] is True
+    assert saved["api_key_masked"].endswith("9876")
+    assert "api_key" not in saved
+
+    # Blank/omitted api_key retains existing encrypted key
+    r_retain = client.put(
+        "/api/admin/ai-config",
+        json={"mode": "gemini", "cli_binary": "gemini", "model": "gemini-2.5-pro", "api_key": ""},
+        headers=adm,
+    )
+    assert r_retain.status_code == 200
+    assert r_retain.json()["has_api_key"] is True
+    assert r_retain.json()["api_key_masked"].endswith("9876")
+
+    # clear_api_key=True removes it
+    r_clear = client.put(
+        "/api/admin/ai-config",
+        json={"mode": "local_binary", "cli_binary": "codex", "clear_api_key": True},
+        headers=adm,
+    )
+    assert r_clear.status_code == 200
+    assert r_clear.json()["has_api_key"] is False
+    assert r_clear.json()["api_key_masked"] == ""
+
+    # Verify audit logs never contain the plaintext key
+    logs = client.get("/api/admin/audit-logs?limit=20", headers=adm).json()["logs"]
+    assert all("sk-hu-test-9876" not in str(lg) for lg in logs)
+
+
+
