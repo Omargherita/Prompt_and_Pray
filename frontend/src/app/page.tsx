@@ -76,7 +76,25 @@ export default function HomePage() {
             <Campus />
           </section>
           <section className="access stack">
-            <h2>{register ? t("register") : t("login")}</h2>
+            <div className="segments auth-mode">
+              {(["login", "register"] as const).map((action) => (
+                <button
+                  key={action}
+                  aria-pressed={mode === action}
+                  disabled={loading}
+                  onClick={() => {
+                    setError("");
+                    setMode(action);
+                  }}
+                >
+                  {action === "login"
+                    ? t("login")
+                    : ar
+                      ? "حساب جديد"
+                      : "Register"}
+                </button>
+              ))}
+            </div>
             <form className="stack" onSubmit={handleSubmit}>
               {register && (
                 <>
@@ -138,15 +156,6 @@ export default function HomePage() {
                 {loading ? "…" : register ? t("register") : t("login")}
               </button>
             </form>
-            <button
-              className="plain"
-              onClick={() => {
-                setError("");
-                setMode(register ? "login" : "register");
-              }}
-            >
-              {register ? t("login") : t("register")}
-            </button>
           </section>
         </div>
       </main>

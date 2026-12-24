@@ -75,6 +75,9 @@ export default function AdminPage() {
   useEffect(() => {
     if (user) run(loadAll);
   }, [user]);
+  const terms = ar
+    ? { first: "أول", second: "ثاني", summer: "صيفي" }
+    : { first: "First", second: "Second", summer: "Summer" };
   const ds = datasets.find((d) => d.id === selectedDs);
   const empty = ar ? "لا توجد سجلات بعد" : "No records yet";
   return (
@@ -100,9 +103,9 @@ export default function AdminPage() {
     >
       {index === 0 && (
         <>
-          <article className="stack">
+          <article className="stack semester">
             <label>
-              {ar ? "مجموعة البيانات" : "Dataset"}
+              {ar ? "الفصل الدراسي" : "Semester"}
               <select
                 value={selectedDs}
                 onChange={(e) => {
@@ -119,11 +122,12 @@ export default function AdminPage() {
             </label>
             {ds && (
               <div className="row">
-                <bdi>{ds.term}</bdi>
+                <span>
+                  <Bidi>{ds.term}</Bidi>
+                  {ds.semester_type && " · " + terms[ds.semester_type]}
+                </span>
                 {ds.is_default ? (
-                  <strong>
-                    {ar ? "المجموعة الافتراضية" : "Default dataset"}
-                  </strong>
+                  <strong>{ar ? "الفصل الافتراضي" : "Default semester"}</strong>
                 ) : (
                   <button
                     disabled={busy}
@@ -137,13 +141,13 @@ export default function AdminPage() {
                       })
                     }
                   >
-                    {ar ? "تعيين كافتراضية" : "Set default"}
+                    {ar ? "تعيين كفصل افتراضي" : "Set default"}
                   </button>
                 )}
               </div>
             )}
             <details>
-              <summary>{ar ? "إنشاء مجموعة جديدة" : "Create dataset"}</summary>
+              <summary>{ar ? "إنشاء فصل جديد" : "Create semester"}</summary>
               <form
                 className="stack"
                 onSubmit={(e) => {
@@ -164,16 +168,25 @@ export default function AdminPage() {
                   });
                 }}
               >
+                <label>
+                  {ar ? "نوع الفصل" : "Semester type"}
+                  <select name="semester_type" required defaultValue="">
+                    <option value="" disabled>
+                      {ar ? "اختر نوع الفصل" : "Select semester type"}
+                    </option>
+                    {Object.entries(terms).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 {["label_ar", "label_en", "term"].map((name, i) => (
                   <label key={name}>
                     {
                       (ar
-                        ? [
-                            "الاسم بالعربية",
-                            "الاسم بالإنجليزية",
-                            "الفصل الدراسي",
-                          ]
-                        : ["Arabic name", "English name", "Term"])[i]
+                        ? ["الاسم بالعربية", "الاسم بالإنجليزية", "رمز الفصل"]
+                        : ["Arabic name", "English name", "Term code"])[i]
                     }
                     <input required name={name} dir={i ? "ltr" : "rtl"} />
                   </label>
@@ -184,7 +197,7 @@ export default function AdminPage() {
               </form>
             </details>
           </article>
-          <div>
+          <div className="guide-note">
             <em>
               {ar
                 ? "دليل التسجيل في الجامعة الهاشمية مُضمّن على الخادم"
@@ -192,7 +205,7 @@ export default function AdminPage() {
             </em>
           </div>
           {ds && (
-            <article className="stack">
+            <article className="stack uploads">
               <h2>{ar ? "رفع ملفات الجامعة" : "University files"}</h2>
               <p>
                 {ar

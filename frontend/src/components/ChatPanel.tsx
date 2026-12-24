@@ -1,4 +1,6 @@
 "use client";
+import { Dictation } from "./Dictation";
+import { ArrowUp } from "lucide-react";
 import { Timestamp } from "@/components/Timestamp";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch, getWsUrl, errorText } from "@/lib/api";
@@ -121,6 +123,29 @@ export function ChatPanel({
         ))}
       </div>
       {error != null && <p role="alert">{errorText(error, lang)}</p>}
+      {currentRole === "student" &&
+        !draft &&
+        !messages.length &&
+        sessionStatus !== "completed" && (
+          <div className="chat-suggestions">
+            {(ar
+              ? [
+                  "أحتاج مراجعة جدولي",
+                  "لدي سؤال عن مادة",
+                  "أحتاج مساعدة في خطتي",
+                ]
+              : [
+                  "Review my schedule",
+                  "I have a course question",
+                  "Help with my plan",
+                ]
+            ).map((question) => (
+              <button key={question} onClick={() => setDraft(question)}>
+                {question}
+              </button>
+            ))}
+          </div>
+        )}
       <form
         className="actions"
         onSubmit={async (e) => {
@@ -150,11 +175,19 @@ export function ChatPanel({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
         />
+        {!sending && sessionStatus !== "completed" && (
+          <Dictation
+            append={(text) =>
+              setDraft((value) => [value, text].filter(Boolean).join(" "))
+            }
+          />
+        )}
         <button
           className="primary"
+          aria-label={t("send")}
           disabled={!draft.trim() || sending || sessionStatus === "completed"}
         >
-          {t("send")}
+          <ArrowUp aria-hidden="true" />
         </button>
       </form>
     </div>
