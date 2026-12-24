@@ -201,7 +201,7 @@ def get_user_from_token(token: str) -> dict[str, Any]:
             "SELECT id, email, full_name, university_id, role, preferred_lang, active_dataset_id, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
-    if not row:
+    if not row or (not settings.ENABLE_DEMO_ACCOUNTS and row["email"].lower() in settings.DEMO_ACCOUNT_EMAILS):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return dict(row)
 
