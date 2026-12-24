@@ -10,10 +10,20 @@ from typing import Any
 from .arabic import normalize_arabic, normalize_course_name, normalize_digits
 
 
+_BIDI_MARKS_RE = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def _clean_code_field(val: str | None) -> str:
+    """Strip Unicode RTL/LTR bidi marks and convert Arabic-Indic digits (٠-٩) to ASCII English digits."""
+    if not val:
+        return ""
+    return normalize_digits(_BIDI_MARKS_RE.sub("", str(val))).strip()
+
+
 def parse_time_to_minutes(t: str | None) -> int | None:
     if not t:
         return None
-    s = normalize_digits(str(t)).strip()
+    s = _clean_code_field(t)
     m = re.match(r"^(\d{1,2}):(\d{2})$", s)
     if not m:
         return None
@@ -43,7 +53,7 @@ def load_catalog_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], list[str]]
     seen: set[str] = set()
     for i, rec in enumerate(reader, start=2):
         norm_rec = {(k or "").strip().lower(): (v or "").strip() for k, v in rec.items()}
-        code = normalize_digits(norm_rec.get("code", "")).strip()
+        code = _clean_code_field(norm_rec.get("code", ""))
         if not code:
             continue
         if code in seen:
@@ -70,8 +80,8 @@ def load_catalog_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], list[str]]
                 "name": norm_rec.get("name", ""),
                 "name_norm": normalize_arabic(norm_rec.get("name", "")),
                 "credits": credits,
-                "prerequisites": normalize_digits(norm_rec.get("prerequisites", "")),
-                "corequisites": normalize_digits(norm_rec.get("corequisites", "")),
+                "prerequisites": _clean_code_field(norm_rec.get("prerequisites", "")),
+                "corequisites": _clean_code_field(norm_rec.get("corequisites", "")),
                 "year": year,
                 "difficulty": max(1, min(5, diff)),
                 "category": norm_rec.get("category", "required") or "required",
@@ -103,16 +113,16 @@ def load_timetable_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], bool, li
     warnings: list[str] = []
     for i, rec in enumerate(reader, start=2):
         norm_rec = {(k or "").strip().lower(): (v or "").strip() for k, v in rec.items()}
-        code = normalize_digits(norm_rec.get("code", "")).strip()
-        section = normalize_digits(norm_rec.get("section", "")).strip()
+        code = _clean_code_field(norm_rec.get("code", ""))
+        section = _clean_code_field(norm_rec.get("section", ""))
         if not code or not section:
             continue
         try:
             credits = int(normalize_digits(norm_rec.get("credits", "0") or "0"))
         except ValueError:
             credits = 0
-        start_s = normalize_digits(norm_rec.get("start", ""))
-        end_s = normalize_digits(norm_rec.get("end", ""))
+        start_s = _clean_code_field(norm_rec.get("start", ""))
+        end_s = _clean_code_field(norm_rec.get("end", ""))
         start_min = parse_time_to_minutes(start_s)
         end_min = parse_time_to_minutes(end_s)
         if start_s and end_s and (start_min is None or end_min is None or end_min <= start_min):
@@ -131,7 +141,7 @@ def load_timetable_csv_bytes(raw: bytes) -> tuple[list[dict[str, Any]], bool, li
 
         rows.append(
             {
-                "term": normalize_digits(norm_rec.get("term", "")) or "current",
+                "term": _clean_code_field(norm_rec.get("term", "")) or "current",
                 "code": code,
                 "name": norm_rec.get("name", ""),
                 "name_norm": normalize_arabic(norm_rec.get("name", "")),
