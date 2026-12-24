@@ -50,9 +50,10 @@ def _score_preferences(
     chosen: list[dict[str, Any]],
     preferences: dict[str, Any],
     course_map: dict[str, dict[str, Any]],
-) -> tuple[int, list[str], list[str], list[str], list[str]]:
-    """Return (score, satisfied_en, unsatisfied_en, satisfied_ar, unsatisfied_ar) deterministically."""
-    score = 0
+) -> tuple[int, int, int, list[str], list[str], list[str], list[str]]:
+    """Return (explicit_pref_score, campus_days_count, tiebreak_score, sat_en, unsat_en, sat_ar, unsat_ar) deterministically."""
+    explicit_score = 0
+    tiebreak_score = 0
     satisfied: list[str] = []
     unsatisfied: list[str] = []
     satisfied_ar: list[str] = []
@@ -67,7 +68,7 @@ def _score_preferences(
     for d in sorted(free_days):
         d_ar = _DAY_LABELS_AR.get(d, d)
         if d not in used_days:
-            score += 50
+            explicit_score += 50
             satisfied.append(f"Free day kept: {d}")
             satisfied_ar.append(f"تم الحفاظ على يوم {d_ar} فارغاً.")
         else:
@@ -78,7 +79,7 @@ def _score_preferences(
     if pref_no_before is not None:
         early = [s for s in chosen if s.get("start_min") is not None and s["start_min"] < int(pref_no_before)]
         if not early:
-            score += 30
+            explicit_score += 30
             satisfied.append("No early lectures before preferred time.")
             satisfied_ar.append("لا توجد محاضرات مبكرة قبل الوقت المفضّل.")
         else:
@@ -86,16 +87,14 @@ def _score_preferences(
             unsatisfied.append(f"Early lecture included for {codes_str}.")
             unsatisfied_ar.append(f"توجد محاضرة مبكرة للمواد: {codes_str}.")
 
-    # Prefer fewer campus days (compact schedule)
-    score -= len(used_days) * 3
-    # Prefer required / higher-priority courses
+    # Prefer required / higher-priority courses as deterministic tiebreaker after minimizing campus days
     for s in chosen:
         c = course_map.get(s["code"], {})
         if c.get("category") == "required":
-            score += 4
+            tiebreak_score += 4
         if c.get("difficulty", 2) <= 2:
-            score += 1
-    return score, satisfied, unsatisfied, satisfied_ar, unsatisfied_ar
+            tiebreak_score += 1
+    return explicit_score, len(used_days), tiebreak_score, satisfied, unsatisfied, satisfied_ar, unsatisfied_ar
 
 
 def generate_schedules(
@@ -232,31 +231,47 @@ def generate_schedules(
         bundles.append((b, b_cr, b_hard))
 
     # Deterministic backtracking search capped cleanly for sub-second latency
-    found_raw: list[tuple[tuple[int, int, int, str], list[dict[str, Any]], list[str], list[str], list[str], list[str]]] = []
+    found_raw: list[tuple[tuple[int, int, int, int, int, str], list[dict[str, Any]], list[str], list[str], list[str], list[str]]] = []
     seen_signatures: set[tuple[str, ...]] = set()
-    seen_course_sets: dict[tuple[str, ...], int] = {}
     search_nodes = 0
     MAX_NODES = 12000
 
-    # Helper to assign sections for a bundle respecting conflicts against current_secs
+    # Helper to assign sections for a bundle respecting conflicts against current_secs,
+    # prioritizing sections that reuse already-used campus days (minimizing distinct university days/week).
     def pick_bundle_sections(bundle_codes: list[str], current_secs: list[dict[str, Any]], limit: int = 3) -> list[list[dict[str, Any]]]:
         options: list[list[dict[str, Any]]] = []
+        base_days: set[str] = set()
+        for ex in current_secs:
+            if ex.get("start_min") is not None:
+                base_days |= parse_days(ex.get("days", ""))
 
-        def rec(idx: int, acc: list[dict[str, Any]]) -> None:
+        def rec(idx: int, acc: list[dict[str, Any]], cur_days: set[str]) -> None:
             if len(options) >= limit:
                 return
             if idx == len(bundle_codes):
                 options.append(list(acc))
                 return
             code = bundle_codes[idx]
-            for sec in cand_map[code]["valid_sections"]:
+            secs_sorted = sorted(
+                cand_map[code]["valid_sections"],
+                key=lambda s: (
+                    len(parse_days(s.get("days", "")) - cur_days) if s.get("start_min") is not None else 0,
+                    len(parse_days(s.get("days", ""))) if s.get("start_min") is not None else 0,
+                    s.get("start_min") is None,
+                    s.get("start_min") or 0,
+                    s.get("days", ""),
+                    str(s.get("section", "")),
+                ),
+            )
+            for sec in secs_sorted:
                 if any(sections_overlap(sec, ex) for ex in current_secs) or any(sections_overlap(sec, ex) for ex in acc):
                     continue
+                sec_days = parse_days(sec.get("days", "")) if sec.get("start_min") is not None else set()
                 acc.append(sec)
-                rec(idx + 1, acc)
+                rec(idx + 1, acc, cur_days | sec_days)
                 acc.pop()
 
-        rec(0, [])
+        rec(0, [], base_days)
         return options
 
     def backtrack(idx: int, chosen_secs: list[dict[str, Any]], chosen_codes: set[str], cur_cr: int, cur_hard: int) -> None:
@@ -265,20 +280,20 @@ def generate_schedules(
             return
         search_nodes += 1
 
-        # Record valid candidate whenever within allowed range (or best-effort when < 12 if nothing else exists)
+        # Record valid candidate whenever within allowed range (or best-effort when < min if nothing else exists)
         if cur_cr > 0 and cur_cr <= target_credits:
             # Prefer schedules matching requested/target credits first, then closest below
             if must_include.issubset(chosen_codes):
                 sig = tuple(sorted(f"{s['code']}:{s['section']}" for s in chosen_secs))
-                cset = tuple(sorted(chosen_codes))
-                if sig not in seen_signatures and seen_course_sets.get(cset, 0) < 2:
+                if sig not in seen_signatures:
                     seen_signatures.add(sig)
-                    seen_course_sets[cset] = seen_course_sets.get(cset, 0) + 1
-                    pref_score, sat, unsat, sat_ar, unsat_ar = _score_preferences(chosen_secs, preferences, course_map)
-                    # Penalize falling below target_credits heavily so 15 hits 15 (or max possible like 13!)
+                    explicit_score, campus_days_cnt, tiebreak_score, sat, unsat, sat_ar, unsat_ar = _score_preferences(
+                        chosen_secs, preferences, course_map
+                    )
+                    # Rank by: meet min load -> closest to target credits -> explicit preferences -> FEWEST campus days -> tiebreak
                     cr_gap = abs(target_credits - cur_cr)
                     under_12_pen = 1 if (cur_cr < rule_min_credits and target_credits >= rule_min_credits) else 0
-                    key = (under_12_pen, cr_gap, -pref_score, "|".join(sig))
+                    key = (under_12_pen, cr_gap, -explicit_score, campus_days_cnt, -tiebreak_score, "|".join(sig))
                     found_raw.append((key, list(chosen_secs), sat, unsat, sat_ar, unsat_ar))
 
         if idx >= len(bundles) or cur_cr >= target_credits:
@@ -362,10 +377,17 @@ def generate_schedules(
             notices_ar.append(f"الحد الأقصى الممكن من الساعات الصالحة هذا الفصل هو {total_cr} ساعة فقط (أقل من الحد الأدنى {rule_min_credits} ساعات وفق المادة 3).")
             notices_en.append(f"Maximum valid credits available this term is {total_cr} (below the {rule_min_credits}-credit minimum in Art. 3).")
 
+        used_days_set: set[str] = set()
+        for s in secs_sorted:
+            if s.get("start_min") is not None:
+                used_days_set |= parse_days(s.get("days", ""))
+
         schedules_out.append(
             {
                 "rank": rank,
                 "total_credits": total_cr,
+                "campus_days_count": len(used_days_set),
+                "campus_days": sorted(used_days_set),
                 "hard_courses_count": hard_cnt,
                 "max_hard_courses": max_hard,
                 "rule_violations": violations,
