@@ -1053,30 +1053,79 @@ nav .short-name {
     flex-basis: 100%;
   }
 }
+.ltr-code,
+input[dir="ltr"] {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+}
+input[dir="ltr"] {
+  text-align: left;
+}
+.workspace > .preview-editor {
+  grid-column: 1 / -1;
+  max-width: none;
+}
 .preview-editor .preview-controls {
   justify-content: space-between;
 }
 .preview-editor .segments {
   flex: 0 1 auto;
 }
+.admin-table {
+  overflow: auto;
+  width: 100%;
+}
 .admin-table table {
-  min-width: 920px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0 6px;
+  width: 100%;
+  min-width: 980px;
+}
+.admin-table.timetable-table table {
+  min-width: 1180px;
+}
+.admin-table th {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  z-index: 2;
+  padding: 10px 8px;
+}
+.admin-table td {
+  padding: 6px;
+  vertical-align: middle;
 }
 .admin-table td:nth-child(3) {
   width: auto;
 }
-.admin-table td input {
-  padding: 8px 12px;
+.admin-table td input,
+.admin-table td input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
   min-height: 40px;
   border-radius: 12px;
   font-size: 14px;
 }
-.admin-table td button {
+.admin-table td button.delete-row {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  min-width: max-content;
+  width: auto;
   min-height: 40px;
   padding: 8px 14px;
   font-size: 14px;
 }
 @media (max-width: 700px) {
+  .scroll.admin-table table,
+  .scroll.admin-table.timetable-table table {
+    min-width: 0;
+    table-layout: auto;
+  }
+  .scroll.admin-table colgroup {
+    display: none;
+  }
   .scroll.admin-table td:nth-child(n) {
     grid-row: auto;
     grid-column: auto;

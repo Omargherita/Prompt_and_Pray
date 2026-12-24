@@ -57,6 +57,56 @@ export function AiSettings() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [models, setModels] = useState<{ id: string; label: string }[]>([]);
+  const [modelsSource, setModelsSource] = useState<"live" | "fallback" | null>(
+    null,
+  );
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [modelsError, setModelsError] = useState("");
+  const fetchAvailableModels = async (
+    targetMode: AiMode,
+    targetCli: CliBinary,
+    targetBaseUrl: string,
+    targetKey: string,
+    signal?: AbortSignal,
+  ) => {
+    if (targetMode === "local_binary") {
+      setModels([]);
+      setModelsSource(null);
+      setModelsError("");
+      return;
+    }
+    setFetchingModels(true);
+    setModelsError("");
+    try {
+      const res = await apiFetch<{
+        provider: string;
+        source: "live" | "fallback";
+        models: { id: string; label: string }[];
+      }>("/api/admin/ai-models", {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          mode: targetMode,
+          cli_binary: targetCli,
+          ...(targetBaseUrl.trim() ? { base_url: targetBaseUrl.trim() } : {}),
+          ...(targetKey.trim() ? { api_key: targetKey.trim() } : {}),
+        }),
+      });
+      if (!signal?.aborted) {
+        setModels(res.models ?? []);
+        setModelsSource(res.source ?? null);
+      }
+    } catch (e) {
+      if (!signal?.aborted) {
+        setModels([]);
+        setModelsSource(null);
+        setModelsError(errorText(e, lang));
+      }
+    } finally {
+      if (!signal?.aborted) setFetchingModels(false);
+    }
+  };
   useEffect(() => {
     const controller = new AbortController();
     apiFetch<AiConfig>(path, { signal: controller.signal, cache: "no-store" })
@@ -69,6 +119,23 @@ export function AiSettings() {
       });
     return () => controller.abort();
   }, [retry]);
+  useEffect(() => {
+    if (!config || config.mode === "local_binary") {
+      setModels([]);
+      setModelsSource(null);
+      setModelsError("");
+      return;
+    }
+    const controller = new AbortController();
+    fetchAvailableModels(
+      config.mode,
+      config.cli_binary,
+      config.base_url,
+      key,
+      controller.signal,
+    );
+    return () => controller.abort();
+  }, [config?.mode, config?.cli_binary]);
   const failure =
     error instanceof ApiError && error.status === 404
       ? ar
@@ -239,15 +306,86 @@ export function AiSettings() {
           </div>
         )}
         {mode !== "local_binary" && (
-          <label>
-            {ar ? "النموذج" : "Model"}
-            <input
-              disabled={saving}
-              dir="ltr"
-              value={model}
-              onChange={(e) => setConfig({ ...config, model: e.target.value })}
-            />
-          </label>
+          <div className="stack">
+            <div className="row">
+              <strong>{ar ? "النموذج" : "Model"}</strong>
+              <div className="actions">
+                {modelsSource && (
+                  <em>
+                    {modelsSource === "live"
+                      ? ar
+                        ? "قائمة مباشرة"
+                        : "Live"
+                      : ar
+                        ? "قائمة افتراضية"
+                        : "Fallback"}
+                  </em>
+                )}
+                <button
+                  type="button"
+                  disabled={saving || fetchingModels}
+                  onClick={() =>
+                    fetchAvailableModels(mode, cli_binary, base_url, key)
+                  }
+                >
+                  {fetchingModels
+                    ? ar
+                      ? "جارٍ الجلب…"
+                      : "Fetching…"
+                    : ar
+                      ? "جلب النماذج"
+                      : "Fetch Models"}
+                </button>
+              </div>
+            </div>
+            {models.length > 0 && (
+              <label>
+                {ar ? "اختر من النماذج المتاحة" : "Choose an available model"}
+                <select
+                  disabled={saving || fetchingModels}
+                  value={models.some((m) => m.id === model) ? model : ""}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      setConfig({ ...config, model: e.target.value });
+                    }
+                  }}
+                >
+                  <option value="">
+                    {ar ? "— نموذج مخصص —" : "— Custom model —"}
+                  </option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label && m.label !== m.id
+                        ? `${m.label} (${m.id})`
+                        : m.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              {ar ? "معرّف النموذج (أو مخصص)" : "Model ID (or custom)"}
+              <input
+                disabled={saving}
+                dir="ltr"
+                list="ai-models-datalist"
+                placeholder={
+                  models[0]?.id ||
+                  (ar ? "أدخل اسم النموذج..." : "Enter model ID...")
+                }
+                value={model}
+                onChange={(e) => setConfig({ ...config, model: e.target.value })}
+              />
+              <datalist id="ai-models-datalist">
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </datalist>
+            </label>
+            {modelsError && <small role="status">{modelsError}</small>}
+          </div>
         )}
         {remote && (
           <>

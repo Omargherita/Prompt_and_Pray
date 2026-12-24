@@ -7,7 +7,7 @@ export function Bidi({
   className?: string;
 }) {
   return (
-    <bdi className={className} dir="ltr">
+    <bdi className={`ltr-code ${className}`.trim()} dir="ltr">
       {children}
     </bdi>
   );

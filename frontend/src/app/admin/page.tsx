@@ -418,6 +418,15 @@ export default function AdminPage() {
                   filteredCatalog.length ? (
                     <div className="scroll admin-table">
                       <table>
+                        <colgroup>
+                          <col style={{ width: "12%" }} />
+                          <col style={{ width: "26%" }} />
+                          <col style={{ width: "8%" }} />
+                          <col style={{ width: "13%" }} />
+                          <col style={{ width: "16%" }} />
+                          <col style={{ width: "16%" }} />
+                          <col style={{ width: "9%" }} />
+                        </colgroup>
                         <thead>
                           <tr>
                             {catalogHeaders.map((heading, i) => (
@@ -448,6 +457,9 @@ export default function AdminPage() {
                                     max={field === "credits" ? 12 : undefined}
                                     dir={
                                       field === "name" ? "auto" : "ltr"
+                                    }
+                                    className={
+                                      field === "name" ? undefined : "ltr-code"
                                     }
                                     aria-label={catalogHeaders[fieldIdx]}
                                     value={course[field] ?? ""}
@@ -480,6 +492,7 @@ export default function AdminPage() {
                               <td>
                                 <button
                                   type="button"
+                                  className="delete-row"
                                   onClick={() =>
                                     setCatalog((rows) =>
                                       rows.filter((row) => row.id !== course.id),
@@ -498,8 +511,20 @@ export default function AdminPage() {
                     <p>{empty}</p>
                   )
                 ) : filteredTimetable.length ? (
-                  <div className="scroll admin-table">
+                  <div className="scroll admin-table timetable-table">
                     <table>
+                      <colgroup>
+                        <col style={{ width: "11%" }} />
+                        <col style={{ width: "8%" }} />
+                        <col style={{ width: "10%" }} />
+                        <col style={{ width: "9%" }} />
+                        <col style={{ width: "9%" }} />
+                        <col style={{ width: "11%" }} />
+                        <col style={{ width: "16%" }} />
+                        <col style={{ width: "9%" }} />
+                        <col style={{ width: "9%" }} />
+                        <col style={{ width: "8%" }} />
+                      </colgroup>
                       <thead>
                         <tr>
                           {timetableHeaders.map((heading, i) => (
@@ -536,6 +561,9 @@ export default function AdminPage() {
                                   dir={
                                     field === "instructor" ? "auto" : "ltr"
                                   }
+                                  className={
+                                    field === "instructor" ? undefined : "ltr-code"
+                                  }
                                   aria-label={timetableHeaders[fieldIdx]}
                                   value={section[field] ?? ""}
                                   onChange={(e) => {
@@ -562,6 +590,7 @@ export default function AdminPage() {
                             <td>
                               <button
                                 type="button"
+                                className="delete-row"
                                 onClick={() =>
                                   setTimetable((rows) =>
                                     rows.filter((row) => row.id !== section.id),
