@@ -746,6 +746,48 @@ def test_multiturn_schedule_chat_and_configured_ai_invocation(client: TestClient
     assert "سارة" not in captured["prompt_text"]
 
 
+def test_register_strict_xor_email_or_university_id_and_login(client: TestClient):
+    # Neither email nor university_id -> bilingual 400
+    r_neither = client.post(
+        "/api/auth/register",
+        json={"password": "Password123!", "full_name": "Neither Student"},
+    )
+    assert r_neither.status_code == 400
+    _assert_bilingual(r_neither.json()["detail"], expected_code="register_xor_neither")
+
+    # Both email AND university_id -> bilingual 400
+    r_both = client.post(
+        "/api/auth/register",
+        json={"email": "both@hu.edu.jo", "university_id": "2231456", "password": "Password123!", "full_name": "Both Student"},
+    )
+    assert r_both.status_code == 400
+    _assert_bilingual(r_both.json()["detail"], expected_code="register_xor_both")
+
+    # University ID only (including Arabic-Indic digits!) -> 201 + login by university ID works
+    r_uni = client.post(
+        "/api/auth/register",
+        json={"university_id": "٢٢٣١٤٥٦", "password": "Password123!", "full_name": "Uni ID Student"},
+    )
+    assert r_uni.status_code == 201, r_uni.text
+    u = r_uni.json()["user"]
+    assert u["university_id"] == "2231456"
+    assert u["email"] == "2231456@id.hu.local"
+    assert u["username"] == "2231456"
+
+    # Duplicate University ID -> bilingual 409
+    r_dup_uni = client.post(
+        "/api/auth/register",
+        json={"university_id": "2231456", "password": "Password123!", "full_name": "Dup Uni"},
+    )
+    assert r_dup_uni.status_code == 409
+    _assert_bilingual(r_dup_uni.json()["detail"], expected_code="university_id_already_registered")
+
+    # Login using University ID (ASCII & Arabic-Indic)
+    assert client.post("/api/auth/login", json={"identifier": "2231456", "password": "Password123!"}).status_code == 200
+    assert client.post("/api/auth/login", json={"identifier": "٢٢٣١٤٥٦", "password": "Password123!"}).status_code == 200
+
+
+
 
 
 
