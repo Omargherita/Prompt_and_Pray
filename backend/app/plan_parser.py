@@ -154,13 +154,17 @@ def _extract_standard_pdf_rows(
     if m_gpa:
         printed_gpa = float(m_gpa.group(1) or m_gpa.group(2))
     else:
-        m_gpa2 = re.search(r"المعدل التراكمي[^\d]*(\d\.\d{1,2})", norm_text)
+        m_gpa2 = re.search(r"(?:المعدل التراكمي|Cumulative\s+GPA|GPA)[^\d]*(\d\.\d{1,2})", norm_text, re.I)
         if m_gpa2:
             printed_gpa = float(m_gpa2.group(1))
 
     m_hrs = re.search(r"(\d{1,3})\s*:\s*الساعات المعتمدة المنجزة|الساعات المعتمدة المنجزة[^\d]*(\d{1,3})", norm_text)
     if m_hrs:
         printed_hours = int(m_hrs.group(1) or m_hrs.group(2))
+    else:
+        m_hrs2 = re.search(r"(?:Completed\s+Hours|Credit\s+Hours)\s*[:\-]?\s*(\d{1,3})", norm_text, re.I)
+        if m_hrs2:
+            printed_hours = int(m_hrs2.group(1))
 
     # Extract table rows by Y-coordinate using word bounding boxes (immune to concatenated Arabic/digit runs)
     doc_rows = pymupdf.open(stream=pdf_bytes, filetype="pdf")
