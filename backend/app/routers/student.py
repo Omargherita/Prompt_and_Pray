@@ -769,6 +769,9 @@ def build_schedule(body: ScheduleRequest, student: dict = Depends(require_studen
             intent=intent,
             result=result,
             standing=standing,
+            eligibility=eligibility,
+            articles_by_num=articles,
+            semester_type=semester_type,
         )
 
         cur = conn.execute(

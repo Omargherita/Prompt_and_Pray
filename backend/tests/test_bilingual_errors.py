@@ -722,6 +722,7 @@ def test_multiturn_schedule_chat_and_configured_ai_invocation(client: TestClient
     def _fake_invoke(conn, *, student, purpose, prompt_text, system_prompt=""):
         captured["purpose"] = purpose
         captured["prompt_text"] = prompt_text
+        captured["system_prompt"] = system_prompt
         return {
             "used_external": True,
             "provider": "gemini",
@@ -742,8 +743,28 @@ def test_multiturn_schedule_chat_and_configured_ai_invocation(client: TestClient
     assert "أقل أيام دوام" in d_ai["assistant_reply_ar"]
     assert "minimal campus days" in d_ai["assistant_reply_en"]
     assert captured["purpose"] == "schedule_chat_reply"
+    assert "hu_rules_digest" in captured["prompt_text"]
+    assert "eligibility_summary" in captured["prompt_text"]
+    assert "jordan_4_0" in captured["prompt_text"]
+    assert "R1-R11" in captured["system_prompt"]
+    assert "Article 19" in captured["system_prompt"]
     assert "sara@northfield.edu" not in captured["prompt_text"]
     assert "سارة" not in captured["prompt_text"]
+
+    # 3) Direct follow-up about a blocked course explains the exact reason & suggests alternatives in local mode
+    client.put("/api/admin/ai-config", json={"mode": "local_binary", "clear_api_key": True}, headers=adm)
+    elig_rows = client.get("/api/student/what-can-i-take", headers=sara).json()["courses"]
+    blocked_course = next((c for c in elig_rows if c["status"] == "blocked"), None)
+    if blocked_course:
+        r_blk = client.post(
+            "/api/student/build-schedule",
+            json={"prompt": f"ليش ما بقدر آخذ {blocked_course['code']}؟ شو بقدر أسجل بدالها؟", "lang": "ar"},
+            headers=sara,
+        )
+        assert r_blk.status_code == 200, r_blk.text
+        db_res = r_blk.json()
+        assert blocked_course["code"] in db_res["assistant_reply_ar"]
+        assert blocked_course["code"] in db_res["assistant_reply_en"]
 
 
 def test_register_strict_xor_email_or_university_id_and_login(client: TestClient):
