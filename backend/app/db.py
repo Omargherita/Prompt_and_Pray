@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS ai_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    mode TEXT NOT NULL DEFAULT 'local_binary',
+    mode TEXT NOT NULL DEFAULT 'cli_agent',
     cli_binary TEXT NOT NULL DEFAULT 'codex',
     model TEXT NOT NULL DEFAULT '',
     base_url TEXT NOT NULL DEFAULT '',
@@ -355,7 +355,7 @@ def get_ai_settings(conn: sqlite3.Connection, *, include_secret: bool = False) -
     row = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
     if not row:
         base = {
-            "mode": settings.AI_MODE if settings.AI_MODE in ALLOWED_AI_MODES else "local_binary",
+            "mode": settings.AI_MODE if settings.AI_MODE in ALLOWED_AI_MODES else "cli_agent",
             "cli_binary": first_installed,
             "detected_cli_binaries": detected,
             "model": settings.GEMINI_MODEL if settings.AI_MODE == "gemini" else settings.OPENAI_COMPAT_MODEL,
@@ -399,7 +399,7 @@ def save_ai_settings(
     """Persist Admin-configured AI provider/CLI agent settings with Fernet-encrypted API key."""
     from .security import encrypt_secret
 
-    mode_clean = (mode or "local_binary").strip().lower()
+    mode_clean = (mode or "cli_agent").strip().lower()
     if mode_clean not in ALLOWED_AI_MODES:
         raise ValueError(f"Invalid AI mode '{mode_clean}'. Allowed: {sorted(ALLOWED_AI_MODES)}")
     cli_clean = (cli_binary or "codex").strip().lower()

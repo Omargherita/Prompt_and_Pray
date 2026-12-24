@@ -32,6 +32,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     up_dir = tmp_path / "uploads"
     up_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(config.settings, "ENABLE_DEMO_ACCOUNTS", True)
+    monkeypatch.setattr(config.settings, "AI_MODE", "local_binary")
     monkeypatch.setattr(config.settings, "DB_PATH", db_path)
     monkeypatch.setattr(config.settings, "UPLOAD_DIR", up_dir)
     security._FAILED_LOGINS.clear()

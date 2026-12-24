@@ -21,6 +21,14 @@ def test_db_username_column_and_fernet_encrypted_ai_settings(monkeypatch):
         db.init_db()
 
         with db.db_session() as conn:
+            # Fresh DB defaults to cli_agent mode (auto-selecting first installed local CLI binary)
+            monkeypatch.delenv("AI_MODE", raising=False)
+            fresh_mode = config.Settings().AI_MODE
+            assert fresh_mode == "cli_agent"
+            monkeypatch.setattr(config.settings, "AI_MODE", fresh_mode)
+            defaults = db.get_ai_settings(conn, include_secret=False)
+            assert defaults["mode"] == "cli_agent"
+
             # Verify users.username column exists
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             assert "username" in cols
